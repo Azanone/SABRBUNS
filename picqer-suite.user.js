@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.02
+// @version      4.03
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -76,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.02';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.03';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -245,6 +245,7 @@
       { k: 'unbound', label: 'Message when a batch has picks but unbound picklists', type: 'bool', def: true },
       { k: 'beep', label: 'Beep on the unbound message', type: 'bool', def: true },
     ]},
+    { id: 'upsellHide', title: 'Hide upsell bundle lines', hint: 'for everyone · _upsell_type / __kaching_bundles / _bundle_id / _instant-ref', fields: [] },
     { id: 'replenish', title: 'Replenish alert', hint: 'toast on new aanvuladvies', fields: [
       { k: 'intervalSec', label: 'Check every (sec)', type: 'num', def: 60 },
       { k: 'beep', label: 'Beep', type: 'bool', def: true },
@@ -703,6 +704,7 @@
     leaderboard: 'Packing points (multi 2, single 1,334) of the last 15 min. Every warehouse (Bunsenstraat, Barnsteen) has its own board and king. Your rank bottom right (the warehouse you work in), Ctrl+Alt+L for everyone: switch warehouse at the top. Points are coins for the shop, crates and the pass (🪙 at the top), the same everywhere.',
     cardColor: 'A colored bar per product code on picklists, so look-alike products are easy to tell apart.',
     shiftTools: 'For shift leaders. Ctrl+Alt+S = Batch study (the next N batches timed: bind, first pick, pick time per stop / item, a realistic target and how everyone does). AANVULADVIES pill next to BE Pick-up / EIGENAAR (how many replenish advices there are, click = that page, every 60 sec). On a batch named MEGAMULTI: a progress bar at the top (picklists picked, items, %). And a message when a batch somebody is picking still has unbound picklists (no letter or no container) while there are picks on it.',
+    upsellHide: 'On for everyone. Under product names some webshops add lines like "_upsell_type: bundle", "__kaching_bundles: …", "_bundle_id: …" or "_instant-ref: …". Those lines are hidden, the product name and location stay.',
     beCounter: 'In the header next to the coins: how many open picklists have the tag BE Pick-up, and how many EIGENAAR. Click one = those picklists in Picqer. Counts live (every 15 sec), gone after 23:00.',
   };
   function addStyle(id, css) {
@@ -1848,6 +1850,35 @@
         if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyS') { e.preventDefault(); stOpen(); }
       });
     }
+  }
+
+  /* =========================================================================
+   *  HIDE UPSELL BUNDLE LINES (everyone): "_upsell_type: bundle", "__kaching_bundles: …", "_bundle_id: …",
+   *  "_instant-ref: …" under product names. Removes only those lines (text + their <br>), the product name and
+   *  location stay. Works on the text itself (no innerHTML rewrite = Picqer's buttons keep working).
+   * ========================================================================= */
+  function upsellHide() {
+    const RX = /^\s*(_upsell_type|__kaching_bundles|_bundle_id|_instant-ref)\s*:/i;
+    const clean = (root) => {
+      const box = root.querySelectorAll ? root.querySelectorAll('.stack__item.stack__item--grow') : [];
+      for (const item of box) {
+        if (!/_upsell_type|__kaching_bundles|_bundle_id|_instant-ref/i.test(item.textContent || '')) continue;
+        const tw = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+        const kill = [];
+        for (let t = tw.nextNode(); t; t = tw.nextNode()) if (RX.test(t.nodeValue)) kill.push(t);
+        for (const t of kill) {
+          let p = t.previousSibling;
+          while (p && p.nodeType === 3 && !p.nodeValue.trim()) p = p.previousSibling; // whitespace between
+          if (p && p.nodeName === 'BR') p.remove();
+          else { const n = t.nextSibling; if (n && n.nodeName === 'BR') n.remove(); }
+          t.remove();
+        }
+      }
+    };
+    clean(document);
+    let q = false;
+    new MutationObserver(() => { if (q) return; q = true; requestAnimationFrame(() => { q = false; clean(document); }); })
+      .observe(document.body, { childList: true, subtree: true });
   }
 
   /* =========================================================================
@@ -9866,6 +9897,7 @@
     if (use('addrFix')) safe('addrFix', addrFix);
     if (use('unpick')) safe('unpick', unpickAll);
     if (use('comboAlert')) safe('comboAlert', comboAlert);
+    if (on('upsellHide')) safe('upsellHide', upsellHide); // for everyone, no team needed
     if (use('replenish')) safe('replenish', replenish);
     if (can('beCounter')) safe('tagPills', tagPills);
     if (use('shiftTools')) safe('shiftTools', shiftTools);
