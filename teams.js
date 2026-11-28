@@ -27,7 +27,7 @@ window.PQ_TEAMS = {
     },
     {
       "name": "a",
-      "allow": ["settings", "comboAlert", "replenish", "leaderboard", "autoNext", "truePickAll", "bulkSingles"],
+      "allow": ["settings", "comboAlert", "replenish", "leaderboard", "autoNext", "truePickAll", "bulkSingles", "skins"],
       "users": [
         32602, // Emir Seme
         42368, // Sharlton Matwirjo
@@ -42,7 +42,7 @@ window.PQ_TEAMS = {
     },
     {
       "name": "shiftlead",
-      "allow": ["settings", "comboBatcher", "comboAlert", "replenish", "batchOpt", "zap", "dayson", "unpick", "leaderboard", "autoNext", "pickAll", "truePickAll", "bulkSingles", "beCounter", "shiftTools"],
+      "allow": ["settings", "comboBatcher", "comboAlert", "replenish", "batchOpt", "zap", "dayson", "unpick", "leaderboard", "autoNext", "pickAll", "truePickAll", "bulkSingles", "beCounter", "shiftTools", "skins"],
       "users": [
         35714, // Jokke Jacobs
         18089, // Rodney Huijgen
@@ -52,7 +52,7 @@ window.PQ_TEAMS = {
     },
     {
       "name": "TS",
-      "allow": ["comboAlert", "replenish", "batchOpt", "zap", "dayson", "unpick", "leaderboard", "bulkSingles"],
+      "allow": ["comboAlert", "replenish", "batchOpt", "zap", "dayson", "unpick", "leaderboard", "bulkSingles", "skins"],
       "users": [
         34266, // Ruben Groeneweg
         37110, // Tobias Vaartmans
@@ -61,5 +61,5 @@ window.PQ_TEAMS = {
       ]
     }
   ],
-  "leftovers": { "allow": ["comboAlert", "leaderboard", "bulkSingles"] }
+  "leftovers": { "allow": ["comboAlert", "leaderboard", "bulkSingles", "skins"] }
 };
