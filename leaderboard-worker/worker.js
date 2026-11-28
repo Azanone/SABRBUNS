@@ -350,6 +350,15 @@ export class Game extends DurableObject {
     if (res.ok) await this.ctx.storage.put('state', st);
     return { ...res, profile: profile(st, id, amsNow().slice(0, 10)) };
   }
+  // open up to 10 crates in one go (one save)
+  async openMany(id, uids) {
+    const st = await this.load();
+    const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
+    const now = Date.now(), all = [];
+    for (const uid of [...new Set(uids)].slice(0, 10)) { const r = openDrop(st, id, uid, now, rnd); if (r.ok) all.push({ uid, tier: r.tier, got: r.got }); }
+    if (all.length) await this.ctx.storage.put('state', st);
+    return all.length ? { ok: true, all, profile: profile(st, id, amsNow().slice(0, 10)) } : { err: 'no such crates', profile: profile(st, id, amsNow().slice(0, 10)) };
+  }
   async trade(id, op, b) {
     const st = await this.load();
     const res = tradeOp(st, id, op, b, Date.now());
@@ -544,6 +553,7 @@ export default {
       }
       if ((url.pathname === '/open' || url.pathname === '/use') && req.method === 'POST') {
         const b = await req.json().catch(() => ({}));
+        if (url.pathname === '/open' && Array.isArray(b.uids) && /^\d+$/.test(String(b.id || ''))) return json(await game(env).openMany(String(b.id), b.uids.map(String).slice(0, 10)));
         if (!/^\d+$/.test(String(b.id || '')) || !b.uid) return json({ err: 'id and uid needed' }, 400);
         return json(await game(env).inv(url.pathname.slice(1), String(b.id), String(b.uid), b.target ? String(b.target) : null));
       }

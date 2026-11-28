@@ -90,6 +90,57 @@ export const SKINS = [
   { id: 'celestial', name: 'Celestial', price: 60000, crateOnly: true },
   // only from the battle pass (season 1, level 25)
   { id: 'eclipse', name: 'Eclipse', price: 40000, passOnly: true },
+  // skin lab 2 (4.02): 8 gold · 12 red · 10 pink · 8 purple · 12 blue
+  { id: 'blackhole', name: 'Black Hole', price: 40000 },
+  { id: 'phoenix', name: 'Phoenix', price: 42000 },
+  { id: 'kraken', name: 'Kraken', price: 44000 },
+  { id: 'corona', name: 'Corona', price: 45000 },
+  { id: 'wormhole', name: 'Wormhole', price: 48000 },
+  { id: 'northcrown', name: 'Northern Crown', price: 50000 },
+  { id: 'leviathan', name: 'Leviathan', price: 55000 },
+  { id: 'timerift', name: 'Time Rift', price: 60000 },
+  { id: 'thunderdome', name: 'Thunderdome', price: 15000 },
+  { id: 'lavalamp', name: 'Lava Lamp', price: 16000 },
+  { id: 'glitch', name: 'Glitch', price: 17000 },
+  { id: 'radioactive', name: 'Radioactive', price: 18000 },
+  { id: 'neontokyo', name: 'Neon Tokyo', price: 18000 },
+  { id: 'warpdrive', name: 'Warp Drive', price: 20000 },
+  { id: 'magmacore', name: 'Magma Core', price: 20000 },
+  { id: 'blizzard', name: 'Blizzard', price: 22000 },
+  { id: 'statictv', name: 'Static TV', price: 22000 },
+  { id: 'lasergrid', name: 'Laser Grid', price: 24000 },
+  { id: 'seavent', name: 'Deep Sea Vent', price: 25000 },
+  { id: 'meteor', name: 'Meteor Shower', price: 26000 },
+  { id: 'vaporwave', name: 'Vaporwave', price: 5000 },
+  { id: 'bubblegum', name: 'Bubblegum', price: 5500 },
+  { id: 'cherrycola', name: 'Cherry Cola', price: 6000 },
+  { id: 'jellyfish', name: 'Jellyfish', price: 6000 },
+  { id: 'opal', name: 'Opal', price: 6500 },
+  { id: 'lotus', name: 'Lotus', price: 7000 },
+  { id: 'cottoncandy', name: 'Cotton Candy', price: 7500 },
+  { id: 'flamingo', name: 'Flamingo', price: 8000 },
+  { id: 'stainedglass', name: 'Stained Glass', price: 8500 },
+  { id: 'prism', name: 'Prism', price: 9000 },
+  { id: 'grapesoda', name: 'Grape Soda', price: 2500 },
+  { id: 'ultraviolet', name: 'Ultraviolet', price: 2800 },
+  { id: 'wizard', name: 'Wizard', price: 3000 },
+  { id: 'midnightoil', name: 'Midnight Oil', price: 3200 },
+  { id: 'plum', name: 'Plum', price: 3500 },
+  { id: 'galaxydust', name: 'Galaxy Dust', price: 3800 },
+  { id: 'velvet', name: 'Royal Velvet', price: 4000 },
+  { id: 'indigo', name: 'Indigo Ink', price: 4500 },
+  { id: 'sky', name: 'Sky', price: 600 },
+  { id: 'cement', name: 'Cement', price: 650 },
+  { id: 'pistachio', name: 'Pistachio', price: 700 },
+  { id: 'butter', name: 'Butter', price: 750 },
+  { id: 'clay', name: 'Clay', price: 800 },
+  { id: 'ice', name: 'Ice', price: 850 },
+  { id: 'bone', name: 'Bone', price: 900 },
+  { id: 'steel', name: 'Steel', price: 1000 },
+  { id: 'graphite', name: 'Graphite', price: 1000 },
+  { id: 'moss', name: 'Moss', price: 1100 },
+  { id: 'rust', name: 'Rust', price: 1200 },
+  { id: 'cocoa', name: 'Cocoa', price: 1200 },
 ];
 export const isColor = (id) => !!(SKINS.find((x) => x.id === id) || {}).color;
 // battle pass: pay once per season, XP = packing + picking points, rewards come by themselves at every level
@@ -108,7 +159,9 @@ export const SEASON = {
   free: { 2: { coins: 200 }, 5: { crate: 'common' }, 8: { coins: 300 }, 11: { item: 'boost' }, 14: { crate: 'common' }, 17: { coins: 500 }, 20: { crate: 'uncommon' }, 23: { item: 'shield' }, 25: { crate: 'rare' } },
 };
 export const PICK_LOC = 3, PICK_ITEM = 0.2;
-export const PITY = 3000;          // this many rolls without a rare or better = a rare crate for sure
+export const PITY = 300;           // this many rolls without a rare or better = a rare crate for sure (was 3000)
+// pity for any crate (like Genshin): from roll 35 without a crate the chance goes up 4% per roll, roll 50 = a crate for sure
+export const ANY_PITY = 50, SOFT_AT = 35, SOFT_STEP = 0.04;
 export const STREAK_GOAL = 100;    // points in a day (packing + picking) to keep your streak
 export const HIT_COOLDOWN = 120;   // min: the same person can't be frozen (or skin off'd) again for this long
 export const FEED_TIERS = ['epic', 'legendary'];
@@ -151,6 +204,11 @@ export const CRATE = {
     ['nebula', 40], ['neon', 25], ['crown', 20], ['carbon', 15],
     ...W(40, ['toxic', 'frostbite', 'stormcell', 'circuit', 'abyss', 'coderain', 'synthwave', 'hologram', 'bloodmoon']),
     ...W(12, ['dragonfire', 'milkyway', 'supernova', 'borealis', 'singularity', 'diamond']),
+    ...W(275, ['sky', 'cement', 'pistachio', 'butter', 'clay', 'ice', 'bone', 'steel', 'graphite', 'moss', 'rust', 'cocoa']),
+    ...W(190, ['grapesoda', 'ultraviolet', 'wizard', 'midnightoil', 'plum', 'galaxydust', 'velvet', 'indigo']),
+    ...W(105, ['vaporwave', 'bubblegum', 'cherrycola', 'jellyfish', 'opal', 'lotus', 'cottoncandy', 'flamingo', 'stainedglass', 'prism']),
+    ...W(40, ['thunderdome', 'lavalamp', 'glitch', 'radioactive', 'neontokyo', 'warpdrive', 'magmacore', 'blizzard', 'statictv', 'lasergrid', 'seavent', 'meteor']),
+    ...W(12, ['blackhole', 'phoenix', 'kraken', 'corona', 'wormhole', 'northcrown', 'leviathan', 'timerift']),
     ['voidescent', 5],
   ],
 };
@@ -208,8 +266,11 @@ function rollDrop(st, id, rolls, now, rnd) {
     let acc = 0, got = null;
     for (const t of TIERS) { acc += luck / t.one; if (x < acc) { got = t.id; break; } }
     a.dry = (a.dry || 0) + 1;
-    if (got) { giveCrate(st, id, got, now, rnd); if (['rare', 'epic', 'legendary'].includes(got)) a.dry = 0; }
-    else if (a.dry >= PITY) { giveCrate(st, id, 'rare', now, rnd, true); a.dry = 0; }
+    a.dryAny = (a.dryAny || 0) + 1;
+    let pity = false;
+    if (!got && a.dry >= PITY) { got = 'rare'; pity = true; }
+    else if (!got && (a.dryAny >= ANY_PITY || (a.dryAny > SOFT_AT && rnd() < (a.dryAny - SOFT_AT) * SOFT_STEP))) { got = rnd() < 0.25 ? 'uncommon' : 'common'; pity = a.dryAny >= ANY_PITY; }
+    if (got) { giveCrate(st, id, got, now, rnd, pity); a.dryAny = 0; if (['rare', 'epic', 'legendary'].includes(got)) a.dry = 0; }
   }
 }
 // streak: hit STREAK_GOAL points in a day. Days you didn't work at all don't break it, a worked day under the goal does.
@@ -407,7 +468,7 @@ export function profile(st, id, today, now = Date.now(), v = 0) {
     ach: achView(a),
     social: socialView(a),
     streak: { n: a.streak || 0, day: a.streakDay || null, best: a.streakBest || 0, goal: STREAK_GOAL, today: r3(dayTotal(st, today, id)) },
-    pity: { dry: a.dry || 0, at: PITY }, cooldown: HIT_COOLDOWN, trades: tradesFor(st, id, now),
+    pity: { dry: a.dry || 0, at: PITY, any: a.dryAny || 0, anyAt: ANY_PITY, soft: SOFT_AT }, cooldown: HIT_COOLDOWN, trades: tradesFor(st, id, now),
     king: kingOf(st, id, now),
     week, skins: shop(st), crate: crateInfo(st, a), crates: a.crates || 0,
     wh: a.wh || '', ann: annFor(st, id, now),
@@ -1261,3 +1322,4 @@ export function errPoints(st, id, pl, { now, today, wh = '', proxies = [], rnd =
   streakCheck(st, id, today, now, rnd);
   return { ok: true, pts: half };
 }
+export { rollDrop as __rollDrop }; // tests

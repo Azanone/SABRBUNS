@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.01
+// @version      4.02
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -16,6 +16,26 @@
   'use strict';
   // the hidden frame that reads the Batch maken page for the BATCHES / FEDEX pills: no suite in there
   try { if (window.top !== window && window.name === 'pq-presets') return; } catch (_) {}
+  // Batch maken page: keep the JSON answers Picqer's own page gets, so the BATCHES / FEDEX pills can learn where the numbers come from
+  if (location.pathname === '/picklists/batches/start') {
+    const keep = (url, text) => { try { if (!text || text.length > 2e6 || !/^[\s]*[[{]/.test(text)) return; (window.__pqJson = window.__pqJson || []).push({ url: String(url), text }); if (window.__pqJson.length > 40) window.__pqJson.shift(); } catch (_) {} };
+    try {
+      const F = window.fetch;
+      window.fetch = function (input, init) {
+        const p = F.apply(this, arguments);
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const m = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        if (m === 'GET') p.then((r) => r.clone().text().then((t) => keep(new URL(url, location.href).href, t))).catch(() => {});
+        return p;
+      };
+      const XO = XMLHttpRequest.prototype.open, XS = XMLHttpRequest.prototype.send;
+      XMLHttpRequest.prototype.open = function (m, u) { this.__pqGet = /get/i.test(m) ? new URL(u, location.href).href : null; return XO.apply(this, arguments); };
+      XMLHttpRequest.prototype.send = function () {
+        if (this.__pqGet) this.addEventListener('load', () => { try { if (!this.responseType || this.responseType === 'text') keep(this.__pqGet, this.responseText); else if (this.responseType === 'json') keep(this.__pqGet, JSON.stringify(this.response)); } catch (_) {} });
+        return XS.apply(this, arguments);
+      };
+    } catch (_) {}
+  }
   if (window.__pqSuite) return;
   window.__pqSuite = true;
 
@@ -56,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.01';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.02';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -1297,6 +1317,7 @@
         .pq-tagpill + .pq-tagpill{border-left:1px solid rgba(255,255,255,.16)}
         .pq-tagpill span{opacity:.7;text-transform:uppercase}
         a.pq-tagpill{cursor:pointer} a.pq-tagpill:hover{background:rgba(255,255,255,.1)}
+        .pq-tagpill.stale{opacity:.55} .pq-tagpill.stale b::after{content:'?';margin-left:1px;opacity:.7}
         .pq-tagpill b{font-size:12px;font-weight:800;font-variant-numeric:tabular-nums;display:inline-block}
         .pq-tagpill.dn b{animation:pqBeDn 1.4s ease} .pq-tagpill.up b{animation:pqBeUp 1.4s ease}
         @keyframes pqBeDn{0%{color:#4ade80;transform:translateY(-4px)}100%{transform:none}}
@@ -1434,6 +1455,90 @@
       }
       return out;
     }
+    // ---- where the numbers come from (learned on the Batch maken page itself) ----
+    // Picqer draws that page with JavaScript, so its HTML has no numbers. On the page we see the drawn list AND the JSON
+    // answers the page got (or JSON inside the HTML): the one holding the same names + numbers is remembered (url + keys),
+    // and every other tab asks that url directly once a minute.
+    const LS_SRC = 'pq_presets_src', LS_DIAG = 'pq_presets_diag';
+    function jsonBlobs(doc) { // JSON that sits inside the HTML (data-page="{…}", <script type="application/json">, …)
+      const out = [];
+      for (const el of doc.querySelectorAll('[data-page], [wire\\:initial-data], [data-props], [data-state], script[type="application/json"], script[type="application/ld+json"], script#__NEXT_DATA__')) {
+        for (const v of [el.getAttribute('data-page'), el.getAttribute('wire:initial-data'), el.getAttribute('data-props'), el.getAttribute('data-state'), el.tagName === 'SCRIPT' ? el.textContent : null]) if (v && /^\s*[[{]/.test(v)) out.push(v);
+      }
+      for (const sc of doc.querySelectorAll('script:not([src])')) { // window.x = {…} style
+        const t = sc.textContent || '';
+        if (t.length < 200000 && />\s*[MS]\b/.test(t)) { const m = t.match(/=\s*(\{[\s\S]*\}|\[[\s\S]*\])\s*;?\s*$/); if (m) out.push(m[1]); }
+      }
+      return out;
+    }
+    const parseJ = (t) => { try { return JSON.parse(t); } catch (_) { return null; } };
+    // every object in the JSON that has a string field equal to a preset name → { name: {obj, nameKey} }
+    function findNamed(j, want) {
+      const hits = {};
+      const walk = (o, d) => {
+        if (!o || typeof o !== 'object' || d > 12) return;
+        if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; }
+        for (const [k, v] of Object.entries(o)) if (typeof v === 'string' && want.has(normName(v))) hits[normName(v)] = hits[normName(v)] || { o, nameKey: k };
+        for (const v of Object.values(o)) if (v && typeof v === 'object') walk(v, d + 1);
+      };
+      walk(j, 0);
+      return hits;
+    }
+    const numOf = (v) => (typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v) ? +v : null);
+    function countsFrom(j, src) {
+      const out = {};
+      const walk = (o, d) => {
+        if (!o || typeof o !== 'object' || d > 12) return;
+        if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; }
+        const nm = o[src.nameKey], n = numOf(o[src.countKey]);
+        if (typeof nm === 'string' && n != null) out[normName(nm)] = n;
+        for (const v of Object.values(o)) if (v && typeof v === 'object') walk(v, d + 1);
+      };
+      walk(j, 0);
+      return out;
+    }
+    // on the page: match drawn numbers to a JSON answer → remember the url + keys
+    let refetched = false;
+    async function learn(drawn) {
+      const names = new Set(Object.keys(drawn));
+      if (names.size < 2) return null;
+      const cands = [...(window.__pqJson || []).map((x) => ({ url: x.url, text: x.text })), ...jsonBlobs(document).map((t) => ({ url: 'html', text: t }))];
+      // the page asked before this script could listen: ask the same Picqer urls once more ourselves (max 8, only once)
+      if (!refetched) {
+        refetched = true;
+        const seen = new Set(cands.map((c) => c.url));
+        const urls = performance.getEntriesByType('resource').filter((e) => /^(fetch|xmlhttprequest)$/.test(e.initiatorType) && e.name.startsWith(location.origin) && !seen.has(e.name) && !/\/api\/v1\/(users|picklists\/\d+\/pick)/.test(e.name)).map((e) => e.name);
+        for (const u of [...new Set(urls)].slice(-8)) {
+          try { const r = await fetch(u, { credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } }); if (r.ok) cands.push({ url: u, text: await r.text() }); } catch (_) {}
+        }
+      }
+      for (const c of cands) {
+        const j = parseJ(c.text);
+        if (!j) continue;
+        const hits = findNamed(j, names);
+        const hn = Object.keys(hits);
+        if (hn.length < 2) continue;
+        // which key holds the drawn number for (almost) every hit
+        const score = {};
+        for (const n of hn) for (const [k, v] of Object.entries(hits[n].o)) if (numOf(v) === drawn[n]) score[k] = (score[k] || 0) + 1;
+        const best = Object.entries(score).sort((a, b) => b[1] - a[1])[0];
+        if (best && best[1] >= Math.max(2, Math.ceil(hn.length * 0.8))) {
+          const src = { url: c.url === 'html' ? location.origin + SURL : c.url, html: c.url === 'html', nameKey: hits[hn[0]].nameKey, countKey: best[0], at: Date.now() };
+          lsSet(LS_SRC, src);
+          return src;
+        }
+      }
+      return null;
+    }
+    async function viaSource(src) {
+      const r = await fetch(src.url, { credentials: 'same-origin', cache: 'no-store', headers: src.html ? {} : { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+      if (!r.ok || /\/login/.test(r.url)) throw new Error(`HTTP ${r.status}`);
+      const t = await r.text();
+      if (!src.html) return countsFrom(parseJ(t) || {}, src);
+      let out = {};
+      for (const b of jsonBlobs(new DOMParser().parseFromString(t, 'text/html'))) { const j = parseJ(b); if (j) Object.assign(out, countsFrom(j, src)); }
+      return out;
+    }
     function frameRead() {
       return new Promise((done) => {
         const f = document.createElement('iframe');
@@ -1441,37 +1546,49 @@
         f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
         f.style.cssText = 'position:fixed;left:-9999px;top:0;width:1200px;height:900px;border:0;visibility:hidden;pointer-events:none';
         let n = 0, t = null;
-        const end = (p) => { clearInterval(t); f.remove(); done(p || {}); };
+        const end = (p, why) => { clearInterval(t); f.remove(); done({ p: p || {}, why }); };
         f.src = SURL;
         t = setInterval(() => {
           n++;
           let p = {};
-          try { const d = f.contentDocument; if (d && /\/login/.test(d.location.pathname)) return end({}); if (d && d.body) p = parsePresets(d); } catch (_) { return end({}); }
-          if (Object.keys(p).length) end(p); else if (n > 40) end({}); // max 20 s
+          try {
+            const d = f.contentDocument;
+            if (!d) return n > 40 ? end({}, 'frame blocked') : null;
+            if (/\/login/.test(d.location.pathname)) return end({}, 'logged out');
+            if (d.body) p = parsePresets(d);
+          } catch (e) { return end({}, 'frame blocked'); }
+          if (Object.keys(p).length) end(p, 'frame'); else if (n > 40) end({}, 'frame: nothing drawn in 20 s');
         }, 500);
         document.body.appendChild(f);
       });
     }
-    async function presetCounts() {
+    async function presetCounts(force) {
       const c = lsGet(LS_P, null);
-      if (c && Date.now() - c.at < 58000) return c;
+      if (!force && c && Date.now() - c.at < 58000) return c;
       if (Date.now() - lsGet(LS_PLOCK, 0) < 30000) return c;
+      const dg0 = lsGet(LS_DIAG, null);
+      if (!force && dg0 && !dg0.ok && Date.now() - dg0.at < 5 * 60000) return c; // it failed: try again in 5 min, not every minute
       lsSet(LS_PLOCK, Date.now());
+      const tried = [];
       try {
-        // 1) the page's HTML (cheap, works if Picqer puts the numbers in the HTML)
         let p = {};
-        if (!lsGet('pq_presets_js', false)) {
+        // 1) the learned source (JSON url or JSON in the HTML)
+        const src = lsGet(LS_SRC, null);
+        if (src) { try { p = await viaSource(src); tried.push('source ' + Object.keys(p).length); } catch (e) { tried.push('source ' + e.message); } }
+        // 2) the page's HTML, in case Picqer puts the list in it
+        if (!Object.keys(p).length) {
           const r = await fetch(SURL, { credentials: 'same-origin', cache: 'no-store' });
-          if (!r.ok || /\/login/.test(r.url)) return c;
-          p = parsePresets(new DOMParser().parseFromString(await r.text(), 'text/html'));
+          if (r.ok && !/\/login/.test(r.url)) p = parsePresets(new DOMParser().parseFromString(await r.text(), 'text/html'));
+          tried.push('html ' + Object.keys(p).length);
         }
-        // 2) Picqer draws the list with JavaScript: open the page in a hidden frame, read it when it is drawn, close it
-        if (!Object.keys(p).length) { p = await frameRead(); if (Object.keys(p).length) lsSet('pq_presets_js', true); }
+        // 3) the page in a hidden frame
+        if (!Object.keys(p).length) { const f = await frameRead(); p = f.p; tried.push(f.why); }
+        lsSet(LS_DIAG, { at: Date.now(), ok: !!Object.keys(p).length, tried: tried.join(' · ') });
         if (!Object.keys(p).length) return c;
         const out = { at: Date.now(), p };
         lsSet(LS_P, out);
         return out;
-      } catch (_) { return c; } finally { lsSet(LS_PLOCK, 0); }
+      } catch (e) { lsSet(LS_DIAG, { at: Date.now(), ok: false, tried: tried.concat(e.message).join(' · ') }); return c; } finally { lsSet(LS_PLOCK, 0); }
     }
     const sumOf = (p, names) => { let n = 0, found = 0; for (const x of names || []) { const v = p[normName(x)]; if (v != null) { n += v; found++; } } return found ? n : null; };
     function pill(id, label, value, title, on) {
@@ -1494,14 +1611,18 @@
     function presetPaint(c) {
       const p = (c && c.p) || null;
       if (!p) return;
+      const age = Date.now() - c.at, dg = lsGet(LS_DIAG, null);
+      const stale = age > 3 * 60000 ? ` · ⚠ not updated since ${new Date(c.at).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}${dg && !dg.ok ? ` (${dg.tried})` : ''} · open Batch maken once` : '';
       const size = Math.max(1, +C.batchSize || 15);
       const multi = sumOf(p, C.multiPresets || ['H1 > België > M', 'H1 > NL/BUI > M']);
       const nb = multi == null ? null : Math.ceil(multi / size);
-      pill('pq-tag-batches', 'Batches', nb, multi == null ? '' : `${multi} multi picklists (${(C.multiPresets || []).join(' + ')}) ÷ ${size} = ${(multi / size).toFixed(1).replace('.', ',')} → ${nb} batches · click = Batch maken`, C.batchPill !== false);
+      pill('pq-tag-batches', 'Batches', nb, multi == null ? '' : `${multi} multi picklists (${(C.multiPresets || []).join(' + ')}) ÷ ${size} = ${(multi / size).toFixed(1).replace('.', ',')} → ${nb} batches · click = Batch maken${stale}`, C.batchPill !== false);
+      document.getElementById('pq-tag-batches')?.classList.toggle('stale', !!stale);
       const fx = sumOf(p, C.fedexPresets || ['FedEx > M', 'FedEx > S']);
-      pill('pq-tag-fedex', 'FedEx', fx, `FedEx picklists to batch (${(C.fedexPresets || []).join(' + ')}) · shows until ${C.fedexUntil || '16:00'} · click = Batch maken`, C.fedexPill !== false && untilOk());
+      pill('pq-tag-fedex', 'FedEx', fx, `FedEx picklists to batch (${(C.fedexPresets || []).join(' + ')}) · shows until ${C.fedexUntil || '16:00'} · click = Batch maken${stale}`, C.fedexPill !== false && untilOk());
     }
     async function presetTick() { presetPaint(await presetCounts()); }
+    window.__pqPresetDiag = () => ({ cache: lsGet(LS_P, null), src: lsGet(LS_SRC, null), diag: lsGet(LS_DIAG, null) });
     if (C.batchPill !== false || C.fedexPill !== false) {
       setTimeout(() => presetPaint(lsGet(LS_P, null)), 900);
       setTimeout(presetTick, 1500);
@@ -1509,7 +1630,8 @@
       window.addEventListener('storage', (e) => { if (e.key === LS_P && e.newValue) { try { presetPaint(JSON.parse(e.newValue)); } catch (_) {} } });
       // on the Batch maken page itself: read it from the page, no call
       if (location.pathname === SURL) { // drawn by Picqer after load: keep reading while you are here (every 5 s, no calls)
-        const here = () => { const p = parsePresets(document); if (Object.keys(p).length) { const o = { at: Date.now(), p }; lsSet(LS_P, o); presetPaint(o); } };
+        let learned = false, learning = false;
+        const here = async () => { const p = parsePresets(document); if (Object.keys(p).length) { const o = { at: Date.now(), p }; lsSet(LS_P, o); presetPaint(o); if (!learned && !learning) { learning = true; try { learned = !!(await learn(p)); } catch (_) {} learning = false; } } };
         setTimeout(here, 1200); setInterval(() => { if (!document.hidden) here(); }, 5000);
       }
     }
@@ -5685,7 +5807,61 @@
   const SPARK = 'clip-path:polygon(50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%,0 50%,40% 40%)';
   const GLYPHS = 'ｱ7ｶ0ﾐ1ﾂ9ｦ4ﾘ8ｹ2ﾈ5ﾅ3ﾑ6ﾁｸ0ﾜ1ﾔ7ﾙ9ﾓ2ｴ8ﾎ4ﾃ6ｼ0ﾏ3ﾗ5ﾊ1ｲ7ｾ9ﾛ2ﾇ8ｳ4ﾋ6ﾌ0ﾍ3ｺ5ﾕ1ﾖ7ｿ9ｻ2ﾄ8ｷ4ﾆ6ﾒ0ｽ3ﾀ5ｵ1ﾉ7ﾝ9';
   // dark: the whole of Picqer goes dark in the skin's colors (th = tint hue, ah/as = accent hue/saturation)
+  // keyframes of the 50 skins from skin lab 2 (11 s cycles: the movement sits in the first 4 s = one burst)
+  const LAB_KF = `@keyframes bTw{0%{opacity:.25}9%{opacity:.75}18%{opacity:.25}27%{opacity:.75}36%,100%{opacity:.5}}@keyframes bSw{0%{transform:translateX(-110%)}35%,100%{transform:translateX(440%)}}@keyframes bOrb{0%,36%,100%{opacity:.7}18%{opacity:1}}@keyframes bSpin45{0%{transform:rotate(0)}36%,100%{transform:rotate(45deg)}}@keyframes bRing{0%{transform:scale(.3);opacity:.9}28%,100%{transform:scale(5);opacity:0}}@keyframes bRise{0%{transform:translateY(0);opacity:0}4%{opacity:1}30%{opacity:.9}36%,100%{transform:translateY(-50%);opacity:0}}@keyframes bDisk{0%{transform:rotate(-12deg) scaleY(.22) rotate(0)}36%,100%{transform:rotate(-12deg) scaleY(.22) rotate(360deg)}}@keyframes bWave{0%,36%,100%{transform:skewX(0) translateX(0)}12%{transform:skewX(14deg) translateX(-24px)}24%{transform:skewX(-10deg) translateX(12px)}}@keyframes bSpark{0%,16%,100%{transform:scale(0) rotate(0);opacity:0}6%{transform:scale(1) rotate(45deg);opacity:1}}@keyframes bGrid{0%{background-position:0 0,0 0}36%,100%{background-position:0 0,0 28px}}@keyframes bFall{0%{transform:translateY(0);opacity:.35}4%,32%{opacity:1}36%,100%{transform:translateY(55px);opacity:.35}}@keyframes bDrop{0%{background-position:0 0}36%,100%{background-position:-18px 90px}}@keyframes bBolt{0%,9%{opacity:0}10%{opacity:1}11%{opacity:.15}12.5%{opacity:1}15%,100%{opacity:0}}@keyframes bGlow{0%,36%,100%{filter:brightness(1)}18%{filter:brightness(1.35)}}@keyframes bSnow{0%{transform:translateY(0)}36%,100%{transform:translateY(52px)}}@keyframes bSnowP{0%{transform:translateY(0)}36%,100%{transform:translateY(260px)}}@keyframes bFoil{0%{background-position:0 0}36%,100%{background-position:400px 0}}@keyframes bPulse{0%{transform:translateX(0);opacity:0}3%{opacity:1}30%{transform:translateX(var(--dx));opacity:1}33%,100%{transform:translateX(var(--dx));opacity:0}}@keyframes bBob{0%,36%,100%{transform:translateY(0)}18%{transform:translateY(-4px)}}@keyframes bGlitch{0%,4%{opacity:0;transform:none}5%{opacity:1;transform:translateX(-14px)}6%{opacity:0}9%{opacity:1;transform:translateX(10px)}10%,100%{opacity:0;transform:none}}@keyframes bShoot{0%,6%{opacity:0;transform:rotate(-14deg) translateX(0)}8%{opacity:1}18%,100%{opacity:0;transform:rotate(-14deg) translateX(280px)}}@keyframes bSwim{0%,36%,100%{transform:var(--r) translateX(0)}18%{transform:var(--r) translateX(-14px)}}@keyframes bPetal{0%{background-position:0 0}36%,100%{background-position:-160px 52px}}@keyframes bPulseO{0%,36%,100%{opacity:.35}18%{opacity:.95}}@keyframes bBlink{0%,49%{opacity:1}50%,100%{opacity:0}}@keyframes bSpinF{0%{transform:rotate(0)}36%,100%{transform:rotate(360deg)}}@keyframes bZoom{0%{transform:scale(.2);opacity:0}5%{opacity:1}30%,100%{transform:scale(3.2);opacity:0}}@keyframes bFlick{0%,8%,11%,14%,36%,100%{opacity:1}9%,12.5%{opacity:.25}}@keyframes bTick{0%{transform:rotate(0)}9%{transform:rotate(30deg)}18%{transform:rotate(60deg)}27%{transform:rotate(90deg)}36%,100%{transform:rotate(120deg)}}@keyframes bSlide{0%{background-position:0 0}36%,100%{background-position:240px 0}}@keyframes bDiskB{0%{transform:rotate(8deg) scaleY(.2) rotate(0)}36%,100%{transform:rotate(8deg) scaleY(.2) rotate(-360deg)}}@keyframes bBobL{0%,36%,100%{transform:translateY(0) scale(1)}18%{transform:translateY(-14px) scale(1.12,.9)}}@keyframes bZoomW{0%{transform:scale(.25);opacity:0}6%{opacity:1}30%{transform:scale(1.5);opacity:1}36%,100%{transform:scale(2.2);opacity:0}}@keyframes bLas1{0%,36%,100%{transform:rotate(3deg)}18%{transform:rotate(-4deg)}}@keyframes bLas2{0%,36%,100%{transform:rotate(-3deg)}18%{transform:rotate(4deg)}}`;
   const SKIN_LOOK = {
+    // ----- skin lab 2 (4.02) -----
+    blackhole: { anim: true, art: true, accent: '#7dd3fc', line: '#e0f2fe', bg: 'radial-gradient(ellipse 300px 70px at calc(50% - 180px) 26px,rgba(125,211,252,.22),transparent 70%),linear-gradient(90deg,#010308,#06101f 55%,#0a1830)', dark: { th: 215, ah: 200, as: '100%', fx: 'sweep', stars: true, onAcc: '#031018' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 310px);top:-104px;width:260px;height:260px;border-radius:50%;background:conic-gradient(from 0deg,#fff,#7dd3fc,#1d4ed8,#fde68a,#fff,#7dd3fc,#1e3a8a,#fff);-webkit-mask:radial-gradient(circle,transparent 22%,#000 24%,#000 44%,transparent 66%);mask:radial-gradient(circle,transparent 22%,#000 24%,#000 44%,transparent 66%);transform:rotate(8deg) scaleY(.2)} ${FX}.live .a1{animation:bDiskB 11s cubic-bezier(.4,0,.2,1) 0s 1 both} ${FX} .a2{display:block;left:calc(50% - 200px);top:6px;width:40px;height:40px;border-radius:50%;background:#000;box-shadow:0 0 0 1.5px #fff,0 0 16px 5px rgba(125,211,252,.75),0 0 46px 12px rgba(29,78,216,.4)} ${FX} .a3{display:block;left:calc(50% - 212px);top:-6px;width:64px;height:64px;border-radius:50%;border:2px solid transparent;border-top-color:rgba(255,255,255,.85);filter:blur(.5px);transform:rotate(8deg)}` },
+    phoenix: { anim: true, art: true, accent: '#ffb020', line: '#ffe08a', bg: 'radial-gradient(ellipse 120px 60px at calc(50% + 0px) 52px,rgba(255,236,170,.9),rgba(255,140,30,.5) 45%,transparent 75%),linear-gradient(90deg,#140401,#3d0d02 50%,#140401)', dark: { th: 18, ah: 36, as: '100%', fx: 'sweep', glow: true, onAcc: '#1a0a00' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 260px);top:0;width:260px;height:52px;background:repeating-conic-gradient(from 270deg at 100% 100%,rgba(255,176,32,.75) 0 3deg,rgba(255,80,20,.25) 3deg 7deg,transparent 7deg 11deg);-webkit-mask:radial-gradient(ellipse 100% 180% at 100% 100%,#000 30%,transparent 72%);mask:radial-gradient(ellipse 100% 180% at 100% 100%,#000 30%,transparent 72%)} ${FX}.live .a1{animation:bGlow 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 0px);top:0;width:260px;height:52px;background:repeating-conic-gradient(from 0deg at 0 100%,rgba(255,176,32,.75) 0 3deg,rgba(255,80,20,.25) 3deg 7deg,transparent 7deg 11deg);-webkit-mask:radial-gradient(ellipse 100% 180% at 0 100%,#000 30%,transparent 72%);mask:radial-gradient(ellipse 100% 180% at 0 100%,#000 30%,transparent 72%)} ${FX}.live .a2{animation:bGlow 11s ease-in-out 0s 1 both} ${FX} .a3{display:block;left:0;right:0;top:0;height:200%;background-image:radial-gradient(2px 2px at 30% 80%,#ffd27a,transparent),radial-gradient(1.5px 1.5px at 41% 64%,#ff7a1a,transparent),radial-gradient(2px 2px at 49% 90%,#fff1c2,transparent),radial-gradient(1.5px 1.5px at 56% 70%,#ffb020,transparent),radial-gradient(2px 2px at 64% 84%,#ff7a1a,transparent),radial-gradient(1.5px 1.5px at 72% 62%,#ffd27a,transparent)} ${FX}.live .a3{animation:bRise 11s ease-out 0s 1 both}` },
+    kraken: { anim: true, art: true, s1: true, accent: '#2dd4bf', line: '#99f6e4', bg: 'radial-gradient(ellipse 500px 60px at calc(50% + 120px) 70px,rgba(45,212,191,.3),transparent 70%),linear-gradient(90deg,#01090c,#042129 60%,#06303a)', dark: { th: 186, ah: 174, as: '80%', fx: 'sweep', glow: true, onAcc: '#02201c' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 80px);top:0;width:420px;height:52px;transform-origin:50% 100%;background:radial-gradient(ellipse 12px 46px at calc(50% - 570px) 56px,#14b8a6 96%,transparent),radial-gradient(ellipse 15px 58px at calc(50% - 490px) 58px,#0d9488 96%,transparent),radial-gradient(ellipse 11px 38px at calc(50% - 420px) 56px,#14b8a6 96%,transparent),radial-gradient(ellipse 16px 62px at calc(50% - 350px) 60px,#0f766e 96%,transparent),radial-gradient(ellipse 12px 44px at calc(50% - 270px) 56px,#14b8a6 96%,transparent),radial-gradient(ellipse 14px 52px at calc(50% - 205px) 58px,#0d9488 96%,transparent)} ${FX}.live .a1{animation:bWave 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% - 80px);top:0;width:420px;height:52px;transform-origin:50% 100%;background:radial-gradient(circle 3px at calc(50% - 570px) 30px,#ccfbf1 60%,transparent),radial-gradient(circle 3px at calc(50% - 570px) 42px,#ccfbf1 60%,transparent),radial-gradient(circle 3.5px at calc(50% - 490px) 20px,#ccfbf1 60%,transparent),radial-gradient(circle 3.5px at calc(50% - 490px) 34px,#ccfbf1 60%,transparent),radial-gradient(circle 3px at calc(50% - 420px) 36px,#ccfbf1 60%,transparent),radial-gradient(circle 3.5px at calc(50% - 350px) 16px,#ccfbf1 60%,transparent),radial-gradient(circle 3.5px at calc(50% - 350px) 30px,#ccfbf1 60%,transparent),radial-gradient(circle 3.5px at calc(50% - 350px) 44px,#ccfbf1 60%,transparent),radial-gradient(circle 3px at calc(50% - 270px) 30px,#ccfbf1 60%,transparent),radial-gradient(circle 3px at calc(50% - 205px) 24px,#ccfbf1 60%,transparent),radial-gradient(circle 3px at calc(50% - 205px) 38px,#ccfbf1 60%,transparent)} ${FX}.live .a2{animation:bWave 11s ease-in-out 0s 1 both} ${FX} .s1{display:block;inset:0;opacity:.1;background:radial-gradient(circle,transparent 0 5px,#5eead4 5.5px 6.5px,transparent 7px) 0 0/210px 190px,radial-gradient(circle,transparent 0 3px,#5eead4 3.5px 4.2px,transparent 4.6px) 90px 70px/170px 230px}` },
+    corona: { anim: true, art: true, accent: '#fde68a', line: '#fff7d6', bg: 'radial-gradient(circle at calc(50% + 200px) 26px,rgba(255,247,214,.5) 0,rgba(253,230,138,.22) 30px,transparent 110px),linear-gradient(90deg,#050403,#12100a 60%,#1a160c)', dark: { th: 42, ah: 45, as: '100%', fx: 'sweep', stars: true, onAcc: '#1a1400' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% + 40px);top:-134px;width:320px;height:320px;border-radius:50%;background:repeating-conic-gradient(from 0deg,rgba(255,247,214,.7) 0 1.2deg,transparent 1.2deg 9deg,rgba(253,230,138,.35) 9deg 10deg,transparent 10deg 20deg);-webkit-mask:radial-gradient(circle,transparent 5.5%,#000 6%,transparent 50%);mask:radial-gradient(circle,transparent 5.5%,#000 6%,transparent 50%)} ${FX}.live .a1{animation:bSpin45 11s cubic-bezier(.4,0,.2,1) 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 181px);top:7px;width:38px;height:38px;border-radius:50%;background:#000;box-shadow:0 0 0 1px rgba(255,247,214,.9),0 0 18px 6px rgba(255,247,214,.6)} ${FX} .a3{display:block;left:calc(50% + 210px);top:4px;width:12px;height:12px;background:radial-gradient(circle,#fff 0 20%,rgba(255,255,255,.5) 40%,transparent 70%)} ${FX}.live .a3{animation:bSpark 11s ease-in-out 0s 1 both}` },
+    wormhole: { anim: true, art: true, accent: '#22d3ee', line: '#c4b5fd', bg: 'radial-gradient(ellipse 60px 22px at calc(50% + 100px) 26px,transparent 96%,rgba(34,211,238,.7) 98%,transparent 100%),radial-gradient(ellipse 120px 40px at calc(50% + 100px) 26px,transparent 97%,rgba(167,139,250,.6) 98.5%,transparent 100%),radial-gradient(ellipse 200px 62px at calc(50% + 100px) 26px,transparent 98%,rgba(34,211,238,.45) 99%,transparent 100%),radial-gradient(ellipse 300px 90px at calc(50% + 100px) 26px,transparent 98.5%,rgba(167,139,250,.35) 99.3%,transparent 100%),radial-gradient(ellipse 420px 100px at calc(50% + 100px) 26px,rgba(124,58,237,.45),transparent 70%),linear-gradient(90deg,#05030f,#0f0a2a)', dark: { th: 268, ah: 186, as: '95%', fx: 'sweep', stars: true, onAcc: '#02181c' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% + 40px);top:4px;width:120px;height:44px;border-radius:50%;border:2px solid rgba(34,211,238,.9)} ${FX}.live .a1{animation:bZoom 11s ease-in 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 40px);top:4px;width:120px;height:44px;border-radius:50%;border:2px solid rgba(196,181,253,.9)} ${FX}.live .a2{animation:bZoom 11s ease-in 1.3s 1 both} ${FX} .a3{display:block;left:calc(50% + 90px);top:16px;width:20px;height:20px;border-radius:50%;background:#000;box-shadow:0 0 12px 6px #000,0 0 26px 10px rgba(124,58,237,.6)}` },
+    northcrown: { anim: true, art: true, s1: true, accent: '#6ee7b7', line: '#fde68a', bg: 'radial-gradient(circle 3px at calc(50% - 40px) 34px,#fff,transparent 4px),radial-gradient(circle 2.5px at calc(50% - 4px) 22px,#fff,transparent 3.5px),radial-gradient(circle 3px at calc(50% + 40px) 14px,#fff,transparent 4px),radial-gradient(circle 4px at calc(50% + 90px) 11px,#fde68a,transparent 5.5px),radial-gradient(circle 3px at calc(50% + 140px) 14px,#fff,transparent 4px),radial-gradient(circle 2.5px at calc(50% + 184px) 22px,#fff,transparent 3.5px),radial-gradient(circle 3px at calc(50% + 220px) 34px,#fff,transparent 4px),linear-gradient(90deg,#020a10,#06202a 60%,#082a30)', dark: { th: 160, ah: 150, as: '80%', fx: 'none', stars: true, onAcc: '#03201a' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 640px);right:-40px;top:-30px;height:90px;opacity:.75;background:repeating-linear-gradient(100deg,rgba(110,231,183,0) 0 30px,rgba(110,231,183,.4) 60px,rgba(167,139,250,.3) 90px,rgba(110,231,183,0) 130px);filter:blur(7px)} ${FX}.live .a1{animation:bWave 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 81px);top:2px;width:18px;height:18px;background:radial-gradient(circle,#fff 0 18%,rgba(253,230,138,.6) 36%,transparent 68%)} ${FX}.live .a2{animation:bSpark 11s ease-in-out 0s 1 both} ${FX} .s1{display:block;left:0;right:0;top:0;height:60%;opacity:.5;background:repeating-linear-gradient(100deg,rgba(110,231,183,0) 0 60px,rgba(110,231,183,.09) 120px,rgba(167,139,250,.07) 180px,rgba(110,231,183,0) 260px);filter:blur(16px)}` },
+    leviathan: { anim: true, art: true, s1: true, accent: '#4ade80', line: '#bbf7d0', bg: 'linear-gradient(90deg,#010805,#031a10 60%,#052416)', dark: { th: 150, ah: 140, as: '70%', fx: 'sweep', glow: true, onAcc: '#03200d' }, css: `${LAB_KF}${FX} .a1{display:block;left:0;right:0;top:6px;height:46px;background:radial-gradient(circle at 50% 100%,transparent 0 11px,rgba(74,222,128,.5) 11.5px 13px,transparent 13.5px) 0 0/30px 19px,radial-gradient(circle at 50% 100%,transparent 0 11px,rgba(22,163,74,.6) 11.5px 13px,transparent 13.5px) 15px 19px/30px 19px,linear-gradient(180deg,transparent,rgba(22,101,52,.55));-webkit-mask:radial-gradient(ellipse 30% 150% at 58% 130%,#000 97%,transparent);mask:radial-gradient(ellipse 30% 150% at 58% 130%,#000 97%,transparent)} ${FX}.live .a1{animation:bSlide 11s linear 0s 1 both} ${FX} .a2{display:block;left:calc(50% - 200px);top:26px;width:26px;height:12px;border-radius:50%;background:radial-gradient(ellipse 3px 6px at 50% 50%,#000 90%,transparent),radial-gradient(ellipse,#fde047,#f59e0b 70%);box-shadow:0 0 14px 4px rgba(250,204,21,.6)} ${FX}.live .a2{animation:bPulseO 11s ease-in-out 0s 1 both} ${FX} .s1{display:block;inset:0;opacity:.06;background:radial-gradient(circle at 50% 100%,transparent 0 22px,#4ade80 22.5px 24px,transparent 24.5px) 0 0/60px 38px,radial-gradient(circle at 50% 100%,transparent 0 22px,#4ade80 22.5px 24px,transparent 24.5px) 30px 38px/60px 38px}` },
+    timerift: { anim: true, art: true, accent: '#f5c451', line: '#5eead4', bg: 'linear-gradient(100deg,transparent 0 51.4%,rgba(94,234,212,.9) 51.5% 51.7%,transparent 51.8%),radial-gradient(ellipse 240px 70px at calc(50% + 20px) 26px,rgba(245,196,81,.2),transparent 70%),linear-gradient(90deg,#0b0802,#1d1505 51.5%,#04161a 51.6%,#052026)', dark: { th: 40, ah: 174, as: '70%', fx: 'sweep', glow: true, onAcc: '#1a1200' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 100px);top:-64px;width:180px;height:180px;border-radius:50%;background:repeating-conic-gradient(from -1deg,rgba(245,196,81,.95) 0 2deg,transparent 2deg 15deg);-webkit-mask:radial-gradient(closest-side,transparent 80%,#000 81%,#000 97%,transparent 98%);mask:radial-gradient(closest-side,transparent 80%,#000 81%,#000 97%,transparent 98%)} ${FX}.live .a1{animation:bTick 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% - 60px);top:-24px;width:100px;height:100px;border-radius:50%;border:1.5px solid rgba(245,196,81,.5);background:linear-gradient(#f5c451,#f5c451) 50% 22%/2px 30% no-repeat,linear-gradient(#f5c451,#f5c451) 68% 50%/24% 2px no-repeat} ${FX}.live .a2{animation:bSpinF 11s linear 0s 1 both} ${FX} .a3{display:block;left:calc(50% + 10px);top:0;width:30px;height:52px;background:linear-gradient(100deg,transparent 40%,rgba(255,255,255,.9) 50%,transparent 60%)} ${FX}.live .a3{animation:bGlitch 11s ease-in-out 0s 1 both}` },
+    thunderdome: { anim: true, art: true, accent: '#fde047', line: '#93c5fd', bg: 'repeating-linear-gradient(60deg,rgba(148,163,184,.22) 0 1px,transparent 1px 14px),repeating-linear-gradient(-60deg,rgba(148,163,184,.22) 0 1px,transparent 1px 14px),linear-gradient(90deg,#05070c,#0f1524 60%,#141c30)', dark: { th: 222, ah: 48, as: '100%', fx: 'none', glow: true, onAcc: '#1a1500' }, css: `${LAB_KF}${FX} .a1{display:block;inset:0;background:radial-gradient(ellipse 320px 90px at calc(50% + 100px) 0,rgba(253,224,71,.5),transparent 70%),rgba(255,255,255,.08)} ${FX}.live .a1{animation:bBolt 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 80px);top:0;width:46px;height:52px;background:#fff;filter:drop-shadow(0 0 6px #fde047);clip-path:polygon(52% 0,70% 0,48% 40%,74% 40%,22% 100%,40% 54%,16% 54%)} ${FX}.live .a2{animation:bBolt 11s ease-in-out 0s 1 both} ${FX} .a3{display:block;left:calc(50% - 220px);top:0;width:34px;height:40px;background:#e0f2fe;filter:drop-shadow(0 0 5px #93c5fd);clip-path:polygon(52% 0,70% 0,48% 40%,74% 40%,22% 100%,40% 54%,16% 54%)} ${FX}.live .a3{animation:bBolt 11s ease-in-out .5s 1 both}` },
+    lavalamp: { anim: true, art: true, accent: '#fb923c', line: '#f0abfc', bg: 'linear-gradient(90deg,#1a0526,#3b0a57 50%,#1a0526)', dark: { th: 285, ah: 24, as: '100%', fx: 'none', glow: true, onAcc: '#1a0a02' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 180px);top:8px;width:120px;height:70px;border-radius:50%;background:radial-gradient(circle at 40% 40%,#fdba74,#f97316 60%,#c2410c);filter:blur(5px)} ${FX}.live .a1{animation:bBobL 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 10px);top:-34px;width:150px;height:70px;border-radius:50%;background:radial-gradient(circle at 60% 60%,#f0abfc,#d946ef 60%,#a21caf);filter:blur(5px)} ${FX}.live .a2{animation:bBobL 11s ease-in-out 0s 1 both} ${FX} .a3{display:block;left:calc(50% + 220px);top:20px;width:80px;height:60px;border-radius:50%;background:radial-gradient(circle,#fde68a,#fb923c 70%);filter:blur(4px)} ${FX}.live .a3{animation:bBobL 11s ease-in-out 0s 1 both}` },
+    glitch: { anim: true, art: true, accent: '#00f0ff', line: '#ff2a6d', bg: 'repeating-linear-gradient(0deg,rgba(255,255,255,.035) 0 1px,transparent 1px 3px),linear-gradient(#ff2a6d,#ff2a6d) 220px 14px/120px 3px no-repeat,linear-gradient(#00f0ff,#00f0ff) 226px 19px/120px 3px no-repeat,linear-gradient(#00f0ff,#00f0ff) 780px 34px/70px 2px no-repeat,linear-gradient(#ff2a6d,#ff2a6d) 900px 20px/40px 4px no-repeat,linear-gradient(90deg,#08040c,#120818 60%,#180a20)', dark: { th: 300, ah: 180, as: '100%', fx: 'none', glow: true, onAcc: '#001a1c' }, css: `${LAB_KF}${FX} .a1{display:block;left:0;right:0;top:10px;height:9px;background:linear-gradient(90deg,transparent,rgba(0,240,255,.75) 20%,rgba(255,42,109,.75) 60%,transparent)} ${FX}.live .a1{animation:bGlitch 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:0;right:0;top:32px;height:5px;background:linear-gradient(90deg,transparent 10%,rgba(255,42,109,.8) 40%,rgba(0,240,255,.8) 80%,transparent)} ${FX}.live .a2{animation:bGlitch 11s ease-in-out .25s 1 both} ${FX} .a3{display:block;left:calc(50% - 60px);top:0;width:160px;height:52px;background:rgba(255,255,255,.12);mix-blend-mode:overlay} ${FX}.live .a3{animation:bGlitch 11s ease-in-out .5s 1 both}` },
+    radioactive: { anim: true, art: true, accent: '#d9f99d', line: '#facc15', bg: 'repeating-linear-gradient(135deg,#facc15 0 8px,#0a0a05 8px 16px) bottom/100% 4px no-repeat,radial-gradient(ellipse 220px 70px at calc(50% + 40px) 22px,rgba(190,242,100,.25),transparent 70%),linear-gradient(90deg,#070802,#14180a 60%,#1a1f0a)', dark: { th: 70, ah: 68, as: '95%', fx: 'none', glow: true, onAcc: '#141a00' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% + 12px);top:-4px;width:56px;height:56px;border-radius:50%;background:conic-gradient(from 30deg,#facc15 0 60deg,transparent 60deg 120deg,#facc15 120deg 180deg,transparent 180deg 240deg,#facc15 240deg 300deg,transparent 300deg);-webkit-mask:radial-gradient(circle,#000 0 14%,transparent 15% 24%,#000 25% 68%,transparent 69%);mask:radial-gradient(circle,#000 0 14%,transparent 15% 24%,#000 25% 68%,transparent 69%)} ${FX}.live .a1{animation:bTick 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 10px);top:-6px;width:60px;height:60px;border-radius:50%;border:2px solid rgba(190,242,100,.85)} ${FX}.live .a2{animation:bRing 11s ease-out 0s 1 both}` },
+    neontokyo: { anim: true, art: true, accent: '#ff4fd8', line: '#22d3ee', bg: 'linear-gradient(#ff4fd8,#ff4fd8) 468px 18px/20px 4px no-repeat,linear-gradient(#22d3ee,#22d3ee) 642px 12px/4px 18px no-repeat,linear-gradient(#fde047,#fde047) 842px 26px/16px 3px no-repeat,linear-gradient(#0b0718,#0b0718) 400px 100%/50px 30px no-repeat,linear-gradient(#0d0920,#0d0920) 455px 100%/46px 44px no-repeat,linear-gradient(#0b0718,#0b0718) 506px 100%/34px 24px no-repeat,linear-gradient(#0d0920,#0d0920) 560px 100%/60px 36px no-repeat,linear-gradient(#0b0718,#0b0718) 628px 100%/32px 48px no-repeat,linear-gradient(#0d0920,#0d0920) 668px 100%/70px 28px no-repeat,linear-gradient(#0b0718,#0b0718) 744px 100%/40px 40px no-repeat,linear-gradient(#0d0920,#0d0920) 790px 100%/56px 22px no-repeat,linear-gradient(#0b0718,#0b0718) 830px 100%/40px 34px no-repeat,radial-gradient(ellipse 520px 70px at calc(50% + 50px) 60px,rgba(255,79,216,.45),rgba(34,211,238,.18) 60%,transparent 80%),linear-gradient(90deg,#070414,#150a30 60%,#1c0c3a)', dark: { th: 255, ah: 322, as: '100%', fx: 'none', glow: true, onAcc: '#1c0218' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 132px);top:18px;width:20px;height:4px;background:#ff4fd8;box-shadow:0 0 10px 3px #ff4fd8,174px -6px 0 -1px #22d3ee,174px -6px 10px 2px #22d3ee} ${FX}.live .a1{animation:bFlick 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:0;right:0;top:-60px;height:180px;opacity:.5;background:repeating-linear-gradient(102deg,transparent 0 22px,rgba(186,230,253,.5) 22px 23px,transparent 23px 47px)} ${FX}.live .a2{animation:bDrop 11s linear 0s 1 both}` },
+    warpdrive: { anim: true, art: true, accent: '#93c5fd', line: '#e0f2fe', bg: 'radial-gradient(ellipse 200px 40px at calc(50% + 0px) 26px,rgba(224,242,254,.5),transparent 70%),linear-gradient(90deg,#02040a,#070f22 50%,#02040a)', dark: { th: 220, ah: 210, as: '100%', fx: 'none', stars: true, onAcc: '#04101c' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 300px);top:-274px;width:600px;height:600px;border-radius:50%;background:repeating-conic-gradient(from 0deg,rgba(224,242,254,.9) 0 .5deg,transparent .5deg 7deg,rgba(147,197,253,.7) 7deg 7.4deg,transparent 7.4deg 13deg);-webkit-mask:radial-gradient(circle,transparent 6%,#000 16%,#000 30%,transparent 50%);mask:radial-gradient(circle,transparent 6%,#000 16%,#000 30%,transparent 50%)} ${FX}.live .a1{animation:bZoomW 11s ease-in 0s 1 both} ${FX} .a2{display:block;left:calc(50% - 300px);top:-274px;width:600px;height:600px;border-radius:50%;opacity:.5;background:repeating-conic-gradient(from 3deg,rgba(255,255,255,.8) 0 .4deg,transparent .4deg 11deg);-webkit-mask:radial-gradient(circle,transparent 4%,#000 10%,transparent 34%);mask:radial-gradient(circle,transparent 4%,#000 10%,transparent 34%)}` },
+    magmacore: { anim: true, art: true, accent: '#ff5a1f', line: '#fdba74', bg: 'linear-gradient(72deg,transparent 0 30%,rgba(255,138,48,.95) 30.1% 30.25%,transparent 30.35%),linear-gradient(131deg,transparent 0 40%,rgba(255,90,31,.95) 40.1% 40.22%,transparent 40.3%),linear-gradient(58deg,transparent 0 52%,rgba(255,170,80,.95) 52.1% 52.22%,transparent 52.3%),linear-gradient(118deg,transparent 0 61%,rgba(255,90,31,.9) 61.1% 61.25%,transparent 61.35%),linear-gradient(84deg,transparent 0 70%,rgba(255,138,48,.9) 70.1% 70.2%,transparent 70.3%),linear-gradient(140deg,transparent 0 76%,rgba(255,170,80,.9) 76.1% 76.2%,transparent 76.3%),linear-gradient(66deg,transparent 0 86%,rgba(255,90,31,.9) 86.1% 86.22%,transparent 86.3%),linear-gradient(90deg,#0c0706,#1c100c 60%,#22130d)', dark: { th: 12, ah: 20, as: '100%', fx: 'none', glow: true, onAcc: '#1a0600' }, css: `${LAB_KF}${FX} .a1{display:block;inset:0;background:radial-gradient(ellipse 600px 60px at 55% 110%,rgba(255,90,31,.55),transparent 70%)} ${FX}.live .a1{animation:bPulseO 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:0;right:0;top:0;height:200%;background-image:radial-gradient(2px 2px at 30% 80%,#ffb347,transparent),radial-gradient(1.5px 1.5px at 44% 66%,#ff5a1f,transparent),radial-gradient(2px 2px at 58% 88%,#ffd27a,transparent),radial-gradient(1.5px 1.5px at 71% 72%,#ff8c42,transparent),radial-gradient(2px 2px at 84% 84%,#ffb347,transparent)} ${FX}.live .a2{animation:bRise 11s ease-out 0s 1 both}` },
+    blizzard: { anim: true, art: true, s1: true, accent: '#bae6fd', line: '#fff', bg: 'radial-gradient(ellipse 700px 60px at 50% 120%,rgba(255,255,255,.3),transparent 70%),linear-gradient(90deg,#0a1620,#16303f 50%,#0a1620)', dark: { th: 205, ah: 200, as: '90%', fx: 'none', glow: true, onAcc: '#04141c' }, css: `${LAB_KF}${FX} .a1{display:block;left:0;right:0;top:-90px;height:240px;background:radial-gradient(circle 1.6px,#fff 99%,transparent) 0 0/46px 38px,radial-gradient(circle 1px,#fff 99%,transparent) 20px 18px/62px 44px} ${FX}.live .a1{animation:bDrop 11s linear 0s 1 both} ${FX} .a2{display:block;left:0;right:0;top:-60px;height:170px;opacity:.6;background:radial-gradient(circle 2.2px,#e0f2fe 99%,transparent) 10px 6px/90px 60px} ${FX}.live .a2{animation:bSnow 11s linear 0s 1 both} ${FX} .s1{display:block;left:0;right:0;top:-270px;bottom:0;opacity:.2;background:radial-gradient(circle 1.6px,#fff 99%,transparent) 0 0/120px 130px,radial-gradient(circle 1px,#fff 99%,transparent) 60px 70px/170px 150px} ${FX}.live .s1{animation:bSnowP 11s linear 0s 1 both}` },
+    statictv: { anim: true, art: true, accent: '#e5e7eb', line: '#9ca3af', bg: 'linear-gradient(90deg,#d4d4d4 0 14.28%,#eab308 0 28.57%,#22d3ee 0 42.85%,#22c55e 0 57.14%,#d946ef 0 71.42%,#ef4444 0 85.71%,#3b82f6 0) 860px 16px/126px 20px no-repeat,repeating-linear-gradient(0deg,rgba(255,255,255,.05) 0 1px,transparent 1px 3px),linear-gradient(90deg,#0a0a0b,#18181b 60%,#1f1f23)', dark: { th: 220, ah: 0, as: '0%', fx: 'none', onAcc: '#111' }, css: `${LAB_KF}${FX} .a1{display:block;inset:-8px;opacity:.09;background:repeating-conic-gradient(#fff 0 25%,transparent 0 50%) 0 0/3px 3px,repeating-conic-gradient(from 45deg,#000 0 25%,transparent 0 50%) 1px 1px/5px 5px} ${FX}.live .a1{animation:bGrid 11s steps(6) 0s 1 both} ${FX} .a2{display:block;left:0;right:0;top:-10px;height:10px;background:linear-gradient(180deg,transparent,rgba(255,255,255,.35),transparent)} ${FX}.live .a2{animation:bFall 11s linear 0s 1 both}` },
+    lasergrid: { anim: true, art: true, accent: '#ff3355', line: '#fda4af', bg: 'radial-gradient(circle 1.2px,rgba(255,51,85,.6) 99%,transparent) 0 0/26px 26px,linear-gradient(90deg,#0a0204,#1c060c 60%,#240810)', dark: { th: 350, ah: 350, as: '100%', fx: 'none', glow: true, onAcc: '#1c0006' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 300px);top:25px;width:700px;height:2px;background:linear-gradient(90deg,transparent,#ff3355 15%,#fff 50%,#ff3355 85%,transparent);box-shadow:0 0 10px 2px rgba(255,51,85,.8);transform:rotate(3deg)} ${FX}.live .a1{animation:bLas1 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% - 300px);top:25px;width:700px;height:2px;background:linear-gradient(90deg,transparent,#ff3355 15%,#fff 50%,#ff3355 85%,transparent);box-shadow:0 0 10px 2px rgba(255,51,85,.8);transform:rotate(-3deg)} ${FX}.live .a2{animation:bLas2 11s ease-in-out 0s 1 both} ${FX} .a3{display:block;left:calc(50% + 40px);top:16px;width:20px;height:20px;background:radial-gradient(circle,#fff 0 20%,rgba(255,51,85,.7) 45%,transparent 70%)} ${FX}.live .a3{animation:bPulseO 11s ease-in-out 0s 1 both}` },
+    seavent: { anim: true, art: true, s1: true, accent: '#fb923c', line: '#38bdf8', bg: 'radial-gradient(ellipse 130px 46px at calc(50% + 60px) 60px,rgba(255,170,80,.95),rgba(249,115,22,.5) 45%,transparent 75%),linear-gradient(90deg,#01050a,#04121f 60%,#051a2a)', dark: { th: 205, ah: 20, as: '100%', fx: 'none', glow: true, onAcc: '#1a0a02' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 60px);top:0;width:240px;height:200%;background-image:radial-gradient(circle 3px at 30% 80%,transparent 1.8px,rgba(186,230,253,.9) 2px 2.8px,transparent 3px),radial-gradient(circle 2px at 44% 62%,rgba(186,230,253,.8),transparent 2.5px),radial-gradient(circle 4px at 52% 92%,transparent 2.8px,rgba(186,230,253,.9) 3px 3.8px,transparent 4px),radial-gradient(circle 2px at 60% 72%,rgba(186,230,253,.8),transparent 2.5px),radial-gradient(circle 3px at 70% 86%,transparent 1.8px,rgba(186,230,253,.9) 2px 2.8px,transparent 3px)} ${FX}.live .a1{animation:bRise 11s ease-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 0px);top:10px;width:120px;height:60px;border-radius:50%;background:radial-gradient(ellipse,rgba(253,186,116,.5),transparent 70%)} ${FX}.live .a2{animation:bPulseO 11s ease-in-out 0s 1 both} ${FX} .s1{display:block;left:0;right:0;bottom:0;height:50%;background:radial-gradient(ellipse at 50% 130%,rgba(249,115,22,.14),transparent 60%)}` },
+    meteor: { anim: true, art: true, accent: '#fcd34d', line: '#c7d2fe', bg: 'linear-gradient(90deg,#03040c,#0a0d24 60%,#10143a)', dark: { th: 232, ah: 40, as: '100%', fx: 'none', stars: true, onAcc: '#1a1300' }, css: `${LAB_KF}${FX} .a1,${FX} .a2,${FX} .a3{display:block;height:2px;width:110px;border-radius:2px;background:linear-gradient(90deg,transparent,rgba(252,211,77,.7) 60%,#fff);filter:drop-shadow(0 0 4px #fcd34d);transform:rotate(-14deg);opacity:0} ${FX}.live .a1,${FX}.live .a2,${FX}.live .a3{animation:bShoot 11s ease-in-out 0s 1 both} ${FX} .a1{left:calc(50% - 180px);top:44px} ${FX} .a2{left:calc(50% + 20px);top:50px;width:80px} ${FX} .a3{left:calc(50% + 160px);top:40px;width:130px}` },
+    vaporwave: { accent: '#ff71ce', line: '#01cdfe', bg: 'repeating-linear-gradient(0deg,transparent 0 5px,#1a0b3a 5px 7px) 600px 100%/64px 26px no-repeat,radial-gradient(circle 32px at calc(50% + 32px) 46px,#fffb96 0,#ff71ce 80%,transparent 82%),repeating-linear-gradient(90deg,rgba(1,205,254,.35) 0 1px,transparent 1px 40px) 0 100%/100% 10px no-repeat,linear-gradient(180deg,transparent 80%,rgba(1,205,254,.5) 81%,transparent 83%),linear-gradient(180deg,#12062e,#2a0d55 70%,#3a1068)', dark: { th: 285, ah: 322, as: '100%', fx: 'sweep', glow: true, onAcc: '#1c0216' } },
+    bubblegum: { accent: '#f472b6', line: '#fbcfe8', bg: 'radial-gradient(circle at 30% 30%,rgba(255,255,255,.55) 0 2px,transparent 3px) 0 0/120px 52px,radial-gradient(circle,transparent 0 12px,rgba(251,207,232,.5) 12.5px 14px,transparent 14.5px) 20px 6px/120px 52px,radial-gradient(circle,transparent 0 6px,rgba(251,207,232,.45) 6.5px 7.5px,transparent 8px) 80px 24px/150px 52px,linear-gradient(90deg,#2a0a1c,#5c1238 50%,#2a0a1c)', dark: { th: 330, ah: 330, as: '95%', fx: 'sweep', glow: true, onAcc: '#1c0410' } },
+    cherrycola: { accent: '#f43f5e', line: '#fecdd3', bg: 'radial-gradient(circle 1.5px,rgba(254,205,211,.6) 99%,transparent) 0 0/38px 26px,radial-gradient(circle 1px,rgba(254,205,211,.5) 99%,transparent) 18px 12px/52px 34px,linear-gradient(180deg,rgba(255,255,255,.08),transparent 40%),linear-gradient(90deg,#120306,#2e0810 60%,#3a0a14)', dark: { th: 352, ah: 350, as: '85%', fx: 'sweep', glow: true, onAcc: '#1c0208' } },
+    jellyfish: { anim: true, art: true, accent: '#e879f9', line: '#a5f3fc', bg: 'linear-gradient(90deg,#04031a,#0b0a3a 60%,#100d4a)', dark: { th: 245, ah: 290, as: '90%', fx: 'none', glow: true, onAcc: '#1a0320' }, css: `${LAB_KF}${FX} .a1{display:block;left:calc(50% - 80px);top:6px;width:44px;height:40px;background:radial-gradient(ellipse 22px 16px at 50% 16px,rgba(232,121,249,.85) 0 60%,transparent 62%),repeating-linear-gradient(90deg,transparent 0 5px,rgba(165,243,252,.6) 5px 6px,transparent 6px 9px) 6px 16px/32px 24px no-repeat;filter:drop-shadow(0 0 8px #e879f9)} ${FX}.live .a1{animation:bBob 11s ease-in-out 0s 1 both} ${FX} .a2{display:block;left:calc(50% + 100px);top:2px;width:60px;height:50px;background:radial-gradient(ellipse 30px 20px at 50% 20px,rgba(165,243,252,.8) 0 60%,transparent 62%),repeating-linear-gradient(90deg,transparent 0 6px,rgba(232,121,249,.6) 6px 7px,transparent 7px 11px) 8px 20px/44px 30px no-repeat;filter:drop-shadow(0 0 8px #a5f3fc)} ${FX}.live .a2{animation:bBob 11s ease-in-out .8s 1 both} ${FX} .a3{display:block;left:calc(50% + 260px);top:12px;width:32px;height:30px;background:radial-gradient(ellipse 16px 11px at 50% 11px,rgba(232,121,249,.7) 0 60%,transparent 62%),repeating-linear-gradient(90deg,transparent 0 4px,rgba(165,243,252,.5) 4px 5px,transparent 5px 8px) 5px 11px/22px 18px no-repeat} ${FX}.live .a3{animation:bBob 11s ease-in-out 0s 1 both}` },
+    opal: { anim: true, art: true, accent: '#99f6e4', line: '#fbcfe8', bg: 'linear-gradient(90deg,#0d1620,#152030)', dark: { th: 200, ah: 175, as: '70%', fx: 'none', glow: true, onAcc: '#042019' }, css: `${LAB_KF}${FX} .a1{display:block;inset:0;opacity:.55;background:linear-gradient(110deg,#a5f3fc,#fbcfe8 20%,#fde68a 40%,#bbf7d0 60%,#c4b5fd 80%,#a5f3fc) 0 0/400px 100%;-webkit-mask:radial-gradient(ellipse 60px 30px at 20% 40%,#000,transparent),radial-gradient(ellipse 90px 40px at 46% 70%,#000,transparent),radial-gradient(ellipse 70px 30px at 68% 30%,#000,transparent),radial-gradient(ellipse 80px 36px at 88% 66%,#000,transparent);mask:radial-gradient(ellipse 60px 30px at 20% 40%,#000,transparent),radial-gradient(ellipse 90px 40px at 46% 70%,#000,transparent),radial-gradient(ellipse 70px 30px at 68% 30%,#000,transparent),radial-gradient(ellipse 80px 36px at 88% 66%,#000,transparent)} ${FX}.live .a1{animation:bFoil 11s linear 0s 1 both}` },
+    lotus: { accent: '#f9a8d4', line: '#5eead4', bg: 'radial-gradient(ellipse 12px 40px at calc(50% + 0px) 46px,#fdf2f8,#f9a8d4 70%,transparent 72%),radial-gradient(ellipse 34px 14px at calc(50% - 32px) 44px,rgba(249,168,212,.85) 68%,transparent 70%),radial-gradient(ellipse 34px 14px at calc(50% + 32px) 44px,rgba(249,168,212,.85) 68%,transparent 70%),radial-gradient(ellipse 44px 10px at calc(50% - 52px) 50px,rgba(236,72,153,.7) 68%,transparent 70%),radial-gradient(ellipse 44px 10px at calc(50% + 52px) 50px,rgba(236,72,153,.7) 68%,transparent 70%),radial-gradient(ellipse 300px 30px at calc(50% + 0px) 56px,rgba(94,234,212,.25),transparent 70%),linear-gradient(90deg,#03120f,#06241f 50%,#03120f)', dark: { th: 172, ah: 330, as: '85%', fx: 'sweep', glow: true, onAcc: '#1c0612' } },
+    cottoncandy: { accent: '#f9a8d4', line: '#bae6fd', bg: 'radial-gradient(ellipse 150px 36px at 18% 20%,rgba(249,168,212,.5),transparent 70%),radial-gradient(ellipse 190px 40px at 42% 90%,rgba(186,230,253,.45),transparent 70%),radial-gradient(ellipse 150px 34px at 64% 10%,rgba(249,168,212,.45),transparent 70%),radial-gradient(ellipse 200px 44px at 88% 80%,rgba(186,230,253,.45),transparent 70%),linear-gradient(90deg,#1a1030,#2a1a4a 50%,#1a1030)', dark: { th: 265, ah: 320, as: '90%', fx: 'sweep', glow: true, onAcc: '#1c0612' } },
+    flamingo: { accent: '#fb7185', line: '#6ee7b7', bg: 'repeating-conic-gradient(from -20deg at calc(50% - 300px) 70px,rgba(16,185,129,.3) 0 4deg,transparent 4deg 10deg) 0 0/420px 100% no-repeat,repeating-conic-gradient(from -70deg at calc(50% - 400px) 76px,rgba(16,185,129,.3) 0 4deg,transparent 4deg 10deg) 100% 0/420px 100% no-repeat,linear-gradient(90deg,#3d0a1e,#8a1741 50%,#3d0a1e)', dark: { th: 335, ah: 160, as: '70%', fx: 'sweep', glow: true, onAcc: '#1c0208' } },
+    stainedglass: { anim: true, accent: '#fbbf24', line: '#93c5fd', bg: 'repeating-linear-gradient(60deg,#0a0a12 0 2px,transparent 2px 34px),repeating-linear-gradient(-60deg,#0a0a12 0 2px,transparent 2px 34px),repeating-linear-gradient(0deg,#0a0a12 0 2px,transparent 2px 26px),conic-gradient(from 0deg at 50% 50%,#b91c1c,#d97706,#15803d,#1d4ed8,#7e22ce,#b91c1c) 0 0/136px 52px', dark: { th: 230, ah: 45, as: '95%', fx: 'sweep', glow: true, onAcc: '#1a1200' }, css: `${FX}::after{content:"";position:absolute;inset:0;background:rgba(5,5,12,.45)}` },
+    prism: { anim: true, art: true, accent: '#e0e7ff', line: '#a5b4fc', bg: 'linear-gradient(8deg,transparent 0 49%,rgba(255,255,255,.9) 49.5% 50.5%,transparent 51%) 340px 0/260px 100% no-repeat,linear-gradient(180deg,#ef4444 0 16%,#f59e0b 0 33%,#eab308 0 50%,#22c55e 0 66%,#3b82f6 0 83%,#a855f7 0) 628px 8px/380px 36px no-repeat,linear-gradient(90deg,#05060c,#0e1020 60%,#14162c)', dark: { th: 230, ah: 200, as: '90%', fx: 'sweep', glow: true, onAcc: '#0a0a1c' }, css: `${FX}::before{content:"";position:absolute;left:calc(50% + 28px);top:8px;width:380px;height:36px;background:linear-gradient(90deg,transparent,#0b0c18 96%);-webkit-mask:linear-gradient(90deg,transparent,#000);mask:linear-gradient(90deg,transparent,#000)} ${FX} .a1{display:block;left:calc(50% - 14px);top:4px;width:52px;height:44px;background:linear-gradient(135deg,rgba(224,231,255,.5),rgba(165,180,252,.15));clip-path:polygon(50% 0,100% 100%,0 100%);filter:drop-shadow(0 0 6px rgba(224,231,255,.7))}` },
+    grapesoda: { accent: '#c084fc', line: '#e9d5ff', bg: 'radial-gradient(circle 1.5px,rgba(233,213,255,.55) 99%,transparent) 0 0/36px 24px,radial-gradient(circle 2.5px,transparent 55%,rgba(233,213,255,.5) 60% 85%,transparent 90%) 14px 10px/70px 40px,linear-gradient(90deg,#16062a,#3b0f6b 50%,#16062a)', dark: { th: 275, ah: 272, as: '90%', fx: 'none', onAcc: '#15041f' } },
+    ultraviolet: { accent: '#8b5cf6', line: '#c4b5fd', bg: 'linear-gradient(180deg,transparent 44%,rgba(196,181,253,.95) 49% 51%,transparent 56%),radial-gradient(ellipse 60% 220% at 50% 50%,rgba(124,58,237,.6),transparent 70%),linear-gradient(90deg,#050210,#0f0630 50%,#050210)', dark: { th: 262, ah: 262, as: '100%', fx: 'none', onAcc: '#fff' } },
+    wizard: { accent: '#fcd34d', line: '#a5b4fc', bg: 'radial-gradient(circle 8px at calc(50% - 535px) 17px,#121745 7.5px,transparent 8px) 0 0/190px 52px,radial-gradient(circle 8px at calc(50% - 540px) 20px,#fcd34d 7.5px,transparent 8px) 0 0/190px 52px,radial-gradient(circle 1.5px,#fcd34d 99%,transparent) 120px 34px/190px 52px,radial-gradient(circle 1px,#e0e7ff 99%,transparent) 160px 12px/95px 52px,linear-gradient(90deg,#0a0d2e,#141a4a 50%,#0a0d2e)', dark: { th: 245, ah: 48, as: '95%', fx: 'none', onAcc: '#1a1300' } },
+    midnightoil: { accent: '#67e8f9', line: '#a78bfa', bg: 'radial-gradient(ellipse 180px 30px at 30% 60%,rgba(103,232,249,.16),transparent 70%),radial-gradient(ellipse 220px 36px at 52% 30%,rgba(167,139,250,.18),transparent 70%),radial-gradient(ellipse 180px 30px at 76% 70%,rgba(244,114,182,.14),transparent 70%),linear-gradient(90deg,#030305,#0a0a10 50%,#030305)', dark: { th: 240, ah: 190, as: '60%', fx: 'none', onAcc: '#03181c' } },
+    plum: { accent: '#d946ef', line: '#f5d0fe', bg: 'radial-gradient(ellipse 60% 200% at 50% 0,rgba(217,70,239,.22),transparent 70%),linear-gradient(90deg,#1c0a1f,#3d1445 50%,#1c0a1f)', dark: { th: 310, ah: 312, as: '60%', fx: 'none', onAcc: '#1c021f' } },
+    galaxydust: { accent: '#93c5fd', line: '#ddd6fe', bg: 'radial-gradient(circle .8px,rgba(255,255,255,.55) 99%,transparent) 0 0/47px 31px,radial-gradient(circle .7px,rgba(221,214,254,.5) 99%,transparent) 19px 13px/61px 37px,radial-gradient(circle 1.3px,#93c5fd 99%,transparent) 15px 11px/77px 41px,radial-gradient(ellipse 50% 160% at 40% 50%,rgba(139,92,246,.35),transparent 70%),linear-gradient(90deg,#06041a,#100a30)', dark: { th: 258, ah: 215, as: '90%', fx: 'none', onAcc: '#04101c' } },
+    velvet: { accent: '#e7c36a', line: '#e7c36a', bg: 'linear-gradient(180deg,transparent 0 88%,#e7c36a 88% 92%,transparent 92%),repeating-linear-gradient(90deg,rgba(0,0,0,.2) 0 30px,rgba(255,255,255,.05) 30px 60px),linear-gradient(90deg,#2a0618,#5a0d34 50%,#2a0618)', dark: { th: 335, ah: 42, as: '80%', fx: 'none', onAcc: '#1a1200' } },
+    indigo: { accent: '#818cf8', line: '#c7d2fe', bg: 'radial-gradient(ellipse 70px 34px at 22% 30%,rgba(55,48,163,.9),transparent 72%),radial-gradient(ellipse 110px 40px at 48% 80%,rgba(67,56,202,.8),transparent 72%),radial-gradient(ellipse 60px 26px at 70% 20%,rgba(55,48,163,.9),transparent 72%),radial-gradient(ellipse 90px 30px at 90% 70%,rgba(67,56,202,.7),transparent 72%),linear-gradient(90deg,#070818,#0e1030)', dark: { th: 232, ah: 232, as: '85%', fx: 'none', onAcc: '#060a24' } },
+    sky: { accent: '#0284c7', line: '#bae6fd', onAcc: '#fff', bg: 'linear-gradient(90deg,#0c4a6e,#0369a1 30%,#38bdf8 50%,#0369a1 70%,#0c4a6e)' },
+    cement: { accent: '#57534e', line: '#d6d3d1', onAcc: '#fff', bg: 'linear-gradient(90deg,#292524,#44403c 40%,#78716c 55%,#44403c)' },
+    pistachio: { accent: '#65a30d', line: '#d9f99d', onAcc: '#fff', bg: 'linear-gradient(90deg,#1a2e05,#3f6212 30%,#84cc16 50%,#3f6212 70%,#1a2e05)' },
+    butter: { accent: '#eab308', line: '#fef9c3', onAcc: '#1a1400', bg: 'linear-gradient(90deg,#713f12,#a16207 30%,#fde047 50%,#a16207 70%,#713f12)' },
+    clay: { accent: '#c2410c', line: '#fdba74', onAcc: '#fff', bg: 'linear-gradient(90deg,#431407,#7c2d12 35%,#c2410c 50%,#7c2d12 65%,#431407)' },
+    ice: { accent: '#0891b2', line: '#cffafe', onAcc: '#fff', bg: 'linear-gradient(90deg,#164e63,#0e7490 30%,#67e8f9 50%,#0e7490 70%,#164e63)' },
+    bone: { accent: '#a8a29e', line: '#f5f5f4', onAcc: '#1c1917', bg: 'linear-gradient(90deg,#44403c,#78716c 30%,#d6d3d1 50%,#78716c 70%,#44403c)' },
+    steel: { accent: '#64748b', line: '#e2e8f0', onAcc: '#fff', bg: 'repeating-linear-gradient(0deg,rgba(255,255,255,.05) 0 1px,transparent 1px 3px),linear-gradient(100deg,#1e293b,#475569 40%,#94a3b8 50%,#475569 60%,#1e293b)' },
+    graphite: { accent: '#9ca3af', line: '#d1d5db', bg: 'linear-gradient(90deg,#0b0c0e,#1c1e22)', dark: { th: 220, ah: 215, as: '15%', fx: 'none', onAcc: '#111827' } },
+    moss: { accent: '#84cc16', line: '#bef264', bg: 'linear-gradient(90deg,#0a1205,#1c2e0c)', dark: { th: 95, ah: 90, as: '50%', fx: 'none', onAcc: '#0f1a02' } },
+    rust: { accent: '#ea580c', line: '#fdba74', bg: 'linear-gradient(90deg,#150803,#3a1608)', dark: { th: 16, ah: 18, as: '75%', fx: 'none', onAcc: '#1a0802' } },
+    cocoa: { accent: '#b98a5e', line: '#e7cba9', bg: 'linear-gradient(90deg,#120a06,#2e1a0e)', dark: { th: 25, ah: 28, as: '45%', fx: 'none', onAcc: '#1a0f05' } },
+
     midnight: { bg: 'linear-gradient(90deg,#070b16,#111a33)', accent: '#6366f1', dark: { th: 228, ah: 239, as: '84%', fx: 'none' } },
     forest: { bg: 'linear-gradient(90deg,#064e3b,#065f46)', accent: '#10b981' },
     ocean: { bg: 'linear-gradient(90deg,#0c4a6e,#0e7490)', accent: '#06b6d4' },
@@ -6108,13 +6284,13 @@
     skyOn(k, vd);
     const kind = (k.dark && k.dark.fx) || 'none';
     const hst = kind === 'full' || !!(k.dark && k.dark.hstars);
-    if (kind === 'none' && !k.art && !hst && !vd) return true; // cheap skins: nothing in the header
+    if (kind === 'none' && !k.art && !k.s1 && !(k.css && /\$\{FX\}|#pq-void-fx/.test(k.css)) && !hst && !vd) return true; // cheap skins: nothing in the header
     const h = document.querySelector('.layout-header');
     if (!h || h.querySelector('#pq-void-fx')) return !!h;
     const fx = document.createElement('div');
     fx.id = 'pq-void-fx';
     fx.innerHTML = (vd ? '<i class="bgx"></i>' : '') + (kind === 'full' ? '<div class="orb"></div>' : '') + (hst ? '<div class="st"></div><div class="st b"></div>' : '')
-      + (k.art ? '<i class="a1"></i><i class="a2"></i><i class="a3"></i>' : '') + (kind !== 'none' ? '<div class="sw"></div>' : '');
+      + (k.art ? '<i class="a1"></i><i class="a2"></i><i class="a3"></i>' : '') + (k.s1 ? '<i class="s1"></i>' : '') + (kind !== 'none' ? '<div class="sw"></div>' : '');
     h.prepend(fx);
     if (!animated(k)) return true;
     // movement in bursts (4 s every 11 s, never in a hidden tab): looks alive, costs the PC ~nothing in between
@@ -6158,7 +6334,7 @@
       const P = vd ? VOID : { th: k.dark.th, ah: k.dark.ah, as: k.dark.as, acc: k.accent, on: k.dark.onAcc || (id === 'carbon' || id === 'gold' || id === 'crown' ? '#111' : '#fff'), hbg: k.bg };
       const vars = { '--th': String(P.th), '--ah': String(P.ah), '--as': P.as, '--acc': P.acc, '--on-acc': P.on, '--hbg': P.hbg };
       Object.entries(vars).forEach(([v, x]) => root.style.setProperty(v, x));
-      const arty = k.art || sky || vd || k.dark.hstars;
+      const arty = k.art || k.s1 || k.css || sky || vd || k.dark.hstars;
       const base = DARK_BASE + (animated(k) ? '' : STILL_CSS) + (stars ? STARS_CSS : '') + (arty ? ART_CSS : '') + extras + crown;
       addStyle('pq-skin-dark', darkCss());
       addStyle('pq-skin', base);
@@ -6185,7 +6361,7 @@
     phantom: '#d32ce6', inferno: '#eb4b4b', celestial: '#e4ae39', eclipse: '#e4ae39' };
   for (const [col, ids] of [['#4b69ff', 'mint lavender peach slate lemon coral sand berry denim checkered camo navy mono wine olive'],
     ['#8847ff', 'blueprint amethyst crimson jade copper terminal orchid honey tidal nightshade'], ['#d32ce6', 'retro cyber obsidian sapphire rosegold starlight twilight plasma koi hanami'],
-    ['#eb4b4b', 'synthwave coderain stormcell toxic bloodmoon frostbite hologram circuit abyss'], ['#e4ae39', 'supernova singularity dragonfire milkyway borealis diamond']]) ids.split(' ').forEach((x) => { RARITY[x] = col; });
+    ['#eb4b4b', 'synthwave coderain stormcell toxic bloodmoon frostbite hologram circuit abyss'], ['#e4ae39', 'supernova singularity dragonfire milkyway borealis diamond'], ['#e4ae39', 'blackhole phoenix kraken corona wormhole northcrown leviathan timerift'], ['#eb4b4b', 'thunderdome lavalamp glitch radioactive neontokyo warpdrive magmacore blizzard statictv lasergrid seavent meteor'], ['#d32ce6', 'vaporwave bubblegum cherrycola jellyfish opal lotus cottoncandy flamingo stainedglass prism'], ['#8847ff', 'grapesoda ultraviolet wizard midnightoil plum galaxydust velvet indigo'], ['#4b69ff', 'sky cement pistachio butter clay ice bone steel graphite moss rust cocoa']]) ids.split(' ').forEach((x) => { RARITY[x] = col; });
   const swOf = (id) => { const k = SKIN_LOOK[id]; return (k && (k.sw || k.bg)) || '#334155'; }; // the little preview of a skin
   // ---------- newer version on GitHub? Tampermonkey only checks about once a day, so tell the person ----------
   const verNum = (v) => String(v || '0').split('.').map((x) => +x || 0);
@@ -7089,6 +7265,43 @@
       .iv-rev .sf-it.win b{color:var(--r);font-size:18px}
       .iv-rev.open .rv-sf{transform:scale(1.06);box-shadow:0 0 90px color-mix(in srgb,var(--r) 60%,transparent);transition:transform .4s}
       .iv-rev.jackpot .rv-sf{border-color:#fbbf24;box-shadow:0 0 0 2px #fbbf24,0 0 120px rgba(251,191,36,.55)}
+      .iv-rev.g-gold .rv-sf{border-color:#f5c542;box-shadow:0 0 0 2px #f5c542,0 0 140px rgba(245,197,66,.6)}
+      .iv-rev.g-purple .rv-sf{border-color:#b26bff;box-shadow:0 0 0 2px #b26bff,0 0 110px rgba(178,107,255,.5)}
+      .iv-flash{position:fixed;inset:0;z-index:2147483006;pointer-events:none;animation:ivFl 1.1s ease-out forwards}
+      .iv-flash.g-blue{background:radial-gradient(circle at 50% 50%,rgba(91,140,255,.75),rgba(91,140,255,.15) 45%,transparent 70%)}
+      .iv-flash.g-purple{background:radial-gradient(circle at 50% 50%,rgba(178,107,255,.85),rgba(178,107,255,.2) 45%,transparent 72%)}
+      .iv-flash.g-gold{background:radial-gradient(circle at 50% 50%,rgba(255,236,170,.95),rgba(245,197,66,.45) 35%,transparent 75%);animation-duration:1.9s}
+      .iv-flash .rays{position:absolute;left:50%;top:50%;width:160vmax;height:160vmax;margin:-80vmax 0 0 -80vmax;background:repeating-conic-gradient(rgba(255,226,140,.38) 0 6deg,transparent 6deg 18deg);animation:ivRays 1.9s ease-out forwards;-webkit-mask:radial-gradient(circle,#000 10%,transparent 60%);mask:radial-gradient(circle,#000 10%,transparent 60%)}
+      @keyframes ivFl{0%{opacity:0}12%{opacity:1}100%{opacity:0}}
+      @keyframes ivRays{from{transform:rotate(0) scale(.6)}to{transform:rotate(40deg) scale(1.1)}}
+      .iv-ob{display:flex;gap:6px;width:100%} .iv-ob .buy{flex:1} .iv-ob .buy+.buy{flex:0 0 auto;padding-left:9px;padding-right:9px}
+      .iv-all{margin-left:auto;font:700 11.5px system-ui,sans-serif;padding:4px 10px;border-radius:7px;border:1px solid #c7d2fe;background:#eef2ff;color:#4338ca;cursor:pointer}
+      .iv-multi{position:fixed;inset:0;z-index:2147483004;background:rgba(5,5,10,.86);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;color:#e2e8f0;font-family:system-ui,sans-serif}
+      .iv-multi .mm-t{font:800 20px system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#cbd5e1}
+      .iv-multi .mm-g{display:grid;grid-template-columns:repeat(var(--n),auto);gap:14px}
+      .iv-multi .mm-c{width:118px;height:150px;perspective:700px;animation:mmIn .45s cubic-bezier(.2,1.5,.4,1) both;animation-delay:calc(var(--i) * 70ms)}
+      .iv-multi.row .mm-c{width:140px;height:176px}
+      .iv-multi .mm-in{position:relative;width:100%;height:100%;transition:transform .55s cubic-bezier(.3,1.3,.5,1);transform-style:preserve-3d}
+      .iv-multi .mm-f,.iv-multi .mm-b{position:absolute;inset:0;border-radius:14px;backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#0e0f18;border:1px solid color-mix(in srgb,var(--r) 70%,transparent);box-shadow:0 0 26px color-mix(in srgb,var(--r) 30%,transparent)}
+      .iv-multi .mm-f b{color:var(--r);font:800 12px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase}
+      .iv-multi .mm-ic{font-size:50px;filter:drop-shadow(0 0 16px var(--r))}
+      .iv-multi .mm-b{transform:rotateY(180deg);border-color:rgba(255,255,255,.12)}
+      .iv-multi .mm-c.turn .mm-in{transform:rotateY(180deg)}
+      .iv-multi.shake .mm-c:not(.turn) .mm-f{animation:rvShake .3s ease-in-out infinite}
+      .iv-multi .mm-pz{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:6px}
+      .iv-multi .mm-pz .sf-ic{font-size:40px;line-height:1} .iv-multi .mm-pz .sf-sw{width:84px;height:44px;border-radius:9px;border:1px solid rgba(255,255,255,.15)}
+      .iv-multi .mm-pz b{font:800 12.5px system-ui,sans-serif;color:#fff;max-width:104px} .iv-multi .mm-pz small{font:600 10.5px system-ui,sans-serif;color:#94a3b8}
+      .iv-multi .mm-c.turn.g-blue .mm-b{border-color:#5b8cff;box-shadow:0 0 22px rgba(91,140,255,.45)}
+      .iv-multi .mm-c.turn.g-purple .mm-b{border-color:#b26bff;box-shadow:0 0 30px rgba(178,107,255,.6);background:linear-gradient(180deg,#1a1030,#0e0f18)}
+      .iv-multi .mm-c.turn.g-gold .mm-b{border-color:#f5c542;box-shadow:0 0 0 1px #f5c542,0 0 44px rgba(245,197,66,.7);background:linear-gradient(180deg,#2a2008,#0e0f18);animation:mmGold 1.6s ease-in-out infinite}
+      .iv-multi .mm-c.turn.g-gold .mm-pz b{color:#fde68a}
+      .iv-multi.g-gold .mm-t{color:#f5c542} .iv-multi.g-purple .mm-t{color:#c4a1ff} .iv-multi.g-blue .mm-t{color:#93b4ff}
+      .iv-multi .mm-res{min-height:44px;display:flex;align-items:center;gap:14px;opacity:0;transition:opacity .3s;font:700 14px system-ui,sans-serif}
+      .iv-multi.done .mm-res{opacity:1}
+      .iv-multi .mm-res button{font:700 13px system-ui,sans-serif;padding:8px 22px;border-radius:8px;border:0;background:#fff;color:#0f172a;cursor:pointer}
+      @keyframes mmIn{from{transform:translateY(-40px) scale(.7);opacity:0}to{transform:none;opacity:1}}
+      @keyframes mmGold{0%,100%{filter:brightness(1)}50%{filter:brightness(1.25)}}
+      @media (max-width:700px){.iv-multi .mm-g{grid-template-columns:repeat(min(var(--n),3),auto)} .iv-multi .mm-c{width:96px;height:124px}}
       .iv-rev .rv-res{display:none;flex-direction:column;align-items:center;gap:8px;min-height:70px}
       .iv-rev.open .rv-res{display:flex;animation:rvIn .4s ease both}
       .iv-rev .rv-res span{color:#cbd5e1;font-size:13px}
@@ -7432,7 +7645,7 @@
       if (x.kind === 'crate') {
         el.classList.add('t-' + x.tier);
         el.style.setProperty('--r', TIER_COL[x.tier] || '#94a3b8');
-        el.innerHTML = `<div class="dp-box">${TIER_ICON[x.tier] || '📦'}</div><div class="dp-t"><small>${x.pity ? 'pity crate · no rare in a long time' : 'crate dropped'}</small><b>${escHtml(tierName(x.tier))} crate</b><span>1/${int(x.one || tierOne(x.tier))}</span></div>`;
+        el.innerHTML = `<div class="dp-box">${TIER_ICON[x.tier] || '📦'}</div><div class="dp-t"><small>${x.pity ? (x.tier === 'rare' ? 'pity crate · no rare in a long time' : 'pity crate · 50 rolls without a crate') : 'crate dropped'}</small><b>${escHtml(tierName(x.tier))} crate</b><span>1/${int(x.one || tierOne(x.tier))}</span></div>`;
       } else if (x.kind === 'feed') {
         const fm = await names().catch(() => ({}));
         el.classList.add('t-' + x.tier, 'feed');
@@ -7510,7 +7723,7 @@
       // the same crate tier / item stacks into one card with ×n; the button opens / uses the oldest one
       const stack = (list, key) => { const m = new Map(); for (const x of list) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return [...m.values()].map((g) => g.sort((a, b) => (a.at || 0) - (b.at || 0))); };
       const nBadge = (g) => (g.length > 1 ? `<i class="iv-n">×${g.length}</i>` : '');
-      const crateCard = (g) => { const x = g[0]; return `<div class="iv-c" style="--r:${TIER_COL[x.tier] || '#94a3b8'}" title="${g.length > 1 ? `${g.length} crates · oldest ` : ''}${agoTxt(x.at)}">${nBadge(g)}<div class="iv-ic">${TIER_ICON[x.tier] || '📦'}</div><b>${escHtml(tierName(x.tier))}</b><button class="buy" data-open="${escHtml(x.uid)}">Open</button></div>`; };
+      const crateCard = (g) => { const x = g[0]; return `<div class="iv-c" style="--r:${TIER_COL[x.tier] || '#94a3b8'}" title="${g.length > 1 ? `${g.length} crates · oldest ` : ''}${agoTxt(x.at)}">${nBadge(g)}<div class="iv-ic">${TIER_ICON[x.tier] || '📦'}</div><b>${escHtml(tierName(x.tier))}</b><div class="iv-ob"><button class="buy" data-open="${escHtml(x.uid)}">Open</button>${g.length > 1 ? `<button class="buy" data-openmany="${escHtml(g.slice(0, 10).map((c) => c.uid).join(','))}" title="open ${Math.min(10, g.length)} at once">×${Math.min(10, g.length)}</button>` : ''}</div></div>`; };
       const itemCard = (g) => { const x = g[0], d = itemDef(x.item); return `<div class="iv-c" style="--r:${ITEM_COL[x.item] || '#94a3b8'}" title="${escHtml(d.desc)}">${nBadge(g)}<div class="iv-ic">${ITEM_ICON[x.item] || '❔'}</div><b>${escHtml(d.name)}</b><button class="${d.target ? 'buy' : 'wear'}" data-use="${escHtml(x.uid)}">${d.target ? 'Use on…' : 'Use'}</button></div>`; };
       const crateStacks = stack(crates, (x) => x.tier), itemStacks = stack(items, (x) => x.item);
       let aim = '';
@@ -7535,7 +7748,7 @@
         ${p.event && p.event.until > now ? `<div class="iv-ev">✨ ${escHtml(evTxt(p.event))} · ${leftTxt(p.event.until)}</div>` : ''}
         ${eff.length ? `<div class="iv-eff">${eff.map(([t, u, k]) => `<span class="${k}">${t} · ${leftTxt(u)}</span>`).join('')}</div>` : ''}
         ${aim}
-        <h3>Crates <small>${crates.length || ''}</small> ${ii('drops')}</h3>
+        <h3>Crates <small>${crates.length || ''}</small> ${ii('drops')}${crates.length > 1 ? `<button class="iv-all" data-openmany="${escHtml([...crates].sort((a, b) => (a.at || 0) - (b.at || 0)).slice(0, 10).map((c) => c.uid).join(','))}">Open ${Math.min(10, crates.length)} at once</button>` : ''}</h3>
         ${crates.length ? `<div class="iv-grid">${crateStacks.map(crateCard).join('')}</div>` : '<div class="iv-empty">–</div>'}
         <h3>Items <small>${items.length || ''}</small> ${ii('items')}</h3>
         ${items.length ? `<div class="iv-grid">${itemStacks.map(itemCard).join('')}</div>` : '<div class="iv-empty">–</div>'}
@@ -7546,6 +7759,7 @@
     function wireInv(ov) {
       ov.querySelectorAll('[data-isort]').forEach((b) => (b.onclick = () => { lsSet('pqsuite_inv_sort_v1', b.dataset.isort); showProfile(); }));
       ov.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => openDropCrate(b.dataset.open, b)));
+      ov.querySelectorAll('[data-openmany]').forEach((b) => (b.onclick = () => openManyCrates(b.dataset.openmany.split(',').filter(Boolean).slice(0, 10), b)));
       ov.querySelectorAll('[data-use]').forEach((b) => (b.onclick = () => {
         const x = ((prof && prof.inv) || []).find((i) => i.uid === b.dataset.use);
         if (!x) return;
@@ -7615,6 +7829,9 @@
         if (!j || !j.ok) { rv.remove(); invBusy = false; showProfile((j && j.err) || 'could not open it'); return; }
         if (j.profile) setProf(j.profile);
         if (x.tier === 'legendary' || x.tier === 'epic' || g.kind === 'skin') rv.classList.add('jackpot');
+        const gr = gradeOf(x.tier, g);
+        rv.classList.add('g-' + gr);
+        gradeFlash(gr);
         const sub = g.kind === 'skin' ? (g.dup ? `already yours · +${int(g.coins)} coins` : 'drop only skin · yours now') : g.kind === 'item' ? escHtml(itemDef(g.item).desc) : '';
         rv.querySelector('.rv-res').innerHTML = `${sub ? `<span>${sub}</span>` : ''}<div class="rv-btns">${g.kind === 'skin' && !g.dup ? '<button class="go" data-rv="wear">Wear</button>' : ''}<button data-rv="ok">Nice</button></div>`;
         rv.classList.add('open');
@@ -7626,6 +7843,75 @@
         };
         rv.querySelectorAll('[data-rv]').forEach((b) => (b.onclick = () => done(b.dataset.rv === 'wear')));
       });
+    }
+    // ---------- how good a prize is, like Genshin: blue · purple · gold ----------
+    const GRADE_COL = { blue: '#5b8cff', purple: '#b26bff', gold: '#f5c542' };
+    function gradeOf(tier, g) {
+      g = g || {};
+      const sc = g.kind === 'skin' ? RARITY[g.skin] : null;
+      if (tier === 'legendary' || sc === '#e4ae39' || sc === '#eb4b4b' || (g.kind === 'coins' && g.coins >= 10000)) return 'gold';
+      if (tier === 'epic' || g.kind === 'skin' || g.item === 'double' || g.item === 'steal' || (g.kind === 'coins' && g.coins >= 1500)) return 'purple';
+      return 'blue';
+    }
+    const GRADE_RANK = { blue: 0, purple: 1, gold: 2 };
+    // the whole screen flashes in the color of the best prize (gold: rays + longer)
+    function gradeFlash(gr) {
+      const f = document.createElement('div');
+      f.className = `iv-flash g-${gr}`;
+      f.innerHTML = gr === 'gold' ? '<i class="rays"></i>' : '';
+      document.body.appendChild(f);
+      setTimeout(() => f.remove(), gr === 'gold' ? 1900 : 1100);
+    }
+    // open 2–10 crates: 2–4 = a row that opens one by one, 5–10 = a grid that drops in, flashes in the best color, then every card turns
+    async function openManyCrates(uids, btn) {
+      if (invBusy || spinning || !uids.length) return;
+      const crates = uids.map((u) => ((prof && prof.inv) || []).find((i) => i.uid === u)).filter(Boolean);
+      if (!crates.length) return;
+      if (crates.length === 1) return openDropCrate(crates[0].uid, btn);
+      invBusy = true;
+      if (btn) btn.disabled = true;
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const n = crates.length, big = n >= 5;
+      const ov = document.createElement('div');
+      ov.className = `iv-multi ${big ? 'big' : 'row'}`;
+      ov.style.setProperty('--n', String(big ? Math.ceil(n / 2) : n));
+      ov.innerHTML = `<div class="mm-t">${n} crates</div><div class="mm-g">${crates.map((c, i) => `<div class="mm-c" style="--r:${TIER_COL[c.tier] || '#94a3b8'};--i:${i}"><div class="mm-in"><div class="mm-f"><div class="mm-ic">${TIER_ICON[c.tier] || '📦'}</div><b>${escHtml(tierName(c.tier))}</b></div><div class="mm-b"></div></div></div>`).join('')}</div><div class="mm-res"></div>`;
+      document.body.appendChild(ov);
+      const j = await post('open', { id: ME_ID, uids: crates.map((c) => c.uid) }).catch(() => ({ err: 'could not reach the middle stop' }));
+      if (!j || !j.ok) { ov.remove(); invBusy = false; if (j && j.profile) setProf(j.profile); showProfile((j && j.err) || 'could not open them'); return; }
+      if (j.profile) setProf(j.profile);
+      const byUid = new Map(j.all.map((r) => [r.uid, r]));
+      const res = crates.map((c) => byUid.get(c.uid)).filter(Boolean);
+      const grades = res.map((r) => gradeOf(r.tier, r.got));
+      const best = grades.reduce((a, b) => (GRADE_RANK[b] > GRADE_RANK[a] ? b : a), 'blue');
+      const cards = [...ov.querySelectorAll('.mm-c')];
+      // the back of each card = the prize
+      res.forEach((r, i) => {
+        const g = r.got || {}, gr = grades[i];
+        const it = g.kind === 'coins' ? sfCoins(g.coins) : g.kind === 'skin' ? sfSkin(g.skin) : sfItem(g.item);
+        const sub = g.kind === 'skin' && g.dup ? `<small>dupe · +${int(g.coins)}</small>` : '';
+        cards[i].querySelector('.mm-b').innerHTML = `<div class="mm-pz g-${gr}" style="--c:${it.col}">${it.html}${sub}</div>`;
+      });
+      // shake → flash → turn
+      await wait(big ? 900 : 500);
+      ov.classList.add('shake');
+      await wait(big ? 1100 : 700);
+      ov.classList.add('g-' + best);
+      gradeFlash(best);
+      await wait(best === 'gold' ? 1200 : 700);
+      for (let i = 0; i < cards.length; i++) {
+        if (!ov.isConnected) break;
+        cards[i].classList.add('turn', 'g-' + grades[i]);
+        await wait(big ? (grades[i] === 'blue' ? 140 : 420) : 420);
+      }
+      // what you got in total
+      const coins = res.reduce((a, r) => a + (r.got && r.got.kind === 'coins' ? r.got.coins : r.got && r.got.dup ? r.got.coins : 0), 0);
+      const items = res.filter((r) => r.got && r.got.kind === 'item').length, skins = res.filter((r) => r.got && r.got.kind === 'skin' && !r.got.dup).length;
+      ov.querySelector('.mm-res').innerHTML = `<span>${[coins ? `+${int(coins)} coins` : '', items ? `${items} item${items > 1 ? 's' : ''}` : '', skins ? `${skins} new skin${skins > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</span><button data-mm="ok">Nice</button>`;
+      ov.classList.add('done');
+      const close = () => { ov.remove(); invBusy = false; showProfile(); };
+      ov.querySelector('[data-mm="ok"]').onclick = close;
+      ov.addEventListener('click', (e) => { if (e.target === ov && ov.classList.contains('done')) close(); });
     }
     // ---------- opening: things pop up one after another, slower and slower, until it lands on what you get ----------
     const TIER_LOOT = {
@@ -7807,7 +8093,7 @@
       const odds = tiers.map((t) => `<div class="ii-r"><i style="background:${TIER_COL[t.id]}"></i>${escHtml(t.name)}<span>1/${int(t.one)}</span></div>`).join('');
       const S = p.pass && p.pass.season;
       const T = {
-        drops: `<b>Drop crates</b>${odds}<p>1 roll per packed picklist · 3 per picked batch</p><p>${int((p.pity || {}).at || 3000)} rolls without rare = sure rare · you're at ${int((p.pity || {}).dry)}</p>`,
+        drops: `<b>Drop crates</b>${odds}<p>1 roll per packed picklist · 3 per picked batch</p><p>No crate in ${(p.pity || {}).soft || 35} rolls = the chance goes up every roll · ${(p.pity || {}).anyAt || 50} rolls = a crate for sure · you're at ${int((p.pity || {}).any || 0)}</p><p>${int((p.pity || {}).at || 300)} rolls without rare = sure rare · you're at ${int((p.pity || {}).dry)}</p>`,
         items: `<b>Items</b>${Object.entries(p.items || {}).map(([k, d]) => `<div class="ii-r">${ITEM_ICON[k] || ''} ${escHtml(d.name)}<span>${escHtml(d.desc)}</span></div>`).join('')}<p>freeze / skin off: same person again after ${int(p.cooldown || 120)} min · a shield blocks 1</p>`,
         streak: `<b>Streak</b><p>${(p.streak || {}).goal || 100} points in a day (pack + pick)</p><p>+50 coins × day, max 500 · day 5 uncommon crate · day 10 rare</p><p>days off don't break it, a worked day under the goal does</p><p>best: ${(p.streak || {}).best || 0}</p>`,
         quests: '<b>Quests</b><p>3 a day, 3 a week, the same for everyone: 1 packing, 1 picking, 1 extra</p><p>done = XP for the pass by itself (also without the pass)</p><p>daily resets at midnight, weekly on Monday</p>',
@@ -9509,7 +9795,9 @@
     const rows = (lsGet(DIAG_LS, []) || []).concat(diagBuf || []);
     const fmtT = (t) => new Date(t).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
     const head = `Picqer Suite ${SUITE_VERSION} · ${ME.name || '?'} #${ME.id || '?'} · team ${typeof teamName === 'function' ? teamName() : '?'} · ${navigator.userAgent.match(/Chrome\/[\d.]+/) || ''} · ${new Date().toLocaleString('nl-NL')}`;
-    const text = [head, ...rows.map((r) => `${fmtT(r[0])}  ${r[1].padEnd(8)} ${r[2]}  [${r[3]}]`)].join('\n');
+    let pills = '';
+    try { const src = lsGet('pq_presets_src', null), dg = lsGet('pq_presets_diag', null), c = lsGet('pq_presets', null); pills = `pills: data ${c ? fmtT(c.at) : 'none'} · source ${src ? (src.html ? 'html' : src.url.replace(location.origin, '')) + ' ' + src.nameKey + '/' + src.countKey : 'not learned'} · last try ${dg ? fmtT(dg.at) + ' ' + (dg.ok ? 'ok' : 'FAIL') + ' ' + dg.tried : '–'}`; } catch (_) {}
+    const text = [head, pills, ...rows.map((r) => `${fmtT(r[0])}  ${r[1].padEnd(8)} ${r[2]}  [${r[3]}]`)].filter(Boolean).join('\n');
     const ov = document.createElement('div');
     ov.id = 'pq-diag';
     ov.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px';
