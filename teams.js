@@ -23,7 +23,8 @@ window.PQ_TEAMS = {
         22610, // Jari Bezemer
         37129, // Steyn Rombout
         39213, // Ali Al- Turaim
-        20815 // Finn Rietveld
+        20815, // Finn Rietveld
+        21134 // Kian de Winter
       ]
     },
     {
