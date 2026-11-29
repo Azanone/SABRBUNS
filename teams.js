@@ -48,7 +48,8 @@ window.PQ_TEAMS = {
         35714, // Jokke Jacobs
         18089, // Rodney Huijgen
         23384, // Joshua van der Meer
-        32651 // Egehan Akali
+        32651, // Egehan Akali
+        32254 // Stijn Laurijssens
       ]
     },
     {
@@ -57,8 +58,7 @@ window.PQ_TEAMS = {
       "users": [
         34266, // Ruben Groeneweg
         37110, // Tobias Vaartmans
-        37421, // Burhan Dagdeviren
-        32254 // Stijn Laurijssens
+        37421 // Burhan Dagdeviren
       ]
     }
   ],
