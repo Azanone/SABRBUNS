@@ -283,14 +283,14 @@
       { k: 'showHint', label: 'Show "press Z" hint', type: 'bool', def: true },
     ]},
     { id: 'dayson', title: 'DAYSON open picklists', hint: 'button on batch page', fields: [
-      { k: 'assignTo', label: 'Assign to user id', type: 'num', def: 33549 },
+      { k: 'assignTo', label: 'Assign to user id', type: 'num', def: 29011 },
       { k: 'skipIfAlready', label: 'Skip if already assigned', type: 'bool', def: true },
       { k: 'concurrency', label: 'Parallel lookups', type: 'num', def: 5 },
       { k: 'pickedTags', label: 'Green tag on picklists that are picked but not closed', type: 'bool', def: true },
       { k: 'pickedOnlyPartial', label: 'Green tag: only half picked (leave out fully picked)', type: 'bool', def: true },
     ]},
     { id: 'zaplog', title: 'ZAP log (shared)', hint: 'used by ZAP + DAYSON', always: true, fields: [
-      { k: 'proxyIds', label: 'Proxy user ids (never count as picker)', type: 'list', def: ['36135', '29011', '33549', '16983'] },
+      { k: 'proxyIds', label: 'Proxy user ids (never count as picker)', type: 'list', def: ['36135', '29011', '29011', '16983'] },
       { k: 'cacheDays', label: 'Keep stats (days)', type: 'num', def: 7 },
       { k: 'postToChat', label: 'Post to chat', type: 'bool', def: true },
       { k: 'includeMissing', label: 'Missing lines in chat', type: 'bool', def: false },
