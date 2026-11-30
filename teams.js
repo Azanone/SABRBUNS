@@ -52,7 +52,8 @@ window.PQ_TEAMS = {
         23384, // Joshua van der Meer
         32651, // Egehan Akali
         32254, // Stijn Laurijssens
-        17545 // Sid Rietveld
+        17545, // Sid Rietveld
+        17155 // Najib El-Yakoubi
       ]
     },
     {
