@@ -53,7 +53,8 @@ window.PQ_TEAMS = {
         32651, // Egehan Akali
         32254, // Stijn Laurijssens
         17545, // Sid Rietveld
-        17155 // Najib El-Yakoubi
+        17155, // Najib El-Yakoubi
+        17157 // Thijs van der Wel
       ]
     },
     {
