@@ -51,7 +51,8 @@ window.PQ_TEAMS = {
         18089, // Rodney Huijgen
         23384, // Joshua van der Meer
         32651, // Egehan Akali
-        32254 // Stijn Laurijssens
+        32254, // Stijn Laurijssens
+        17545 // Sid Rietveld
       ]
     },
     {
