@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.04
+// @version      4.05
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -76,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.04';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.05';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -5678,9 +5678,8 @@
           continue;
         }
         if (pickNet.n !== n0 && pickNet.status && (pickNet.status < 200 || pickNet.status >= 300)) {
-          setInfo(pickNet.status === 429 ? `Picqer: too many requests · ${code} not picked · page reloads, press A again in a few sec`
-            : `Picqer said no (HTTP ${pickNet.status}) to ${code} · page reloads`, true);
-          setTimeout(() => location.reload(), 3000); // show what really got picked
+          setInfo(pickNet.status === 429 ? `Picqer: too many requests · ${code} not picked · press A again in a few sec`
+            : `Picqer said no (HTTP ${pickNet.status}) to ${code} · press A again`, true); // no reload: the page keeps what got picked
           return 'error';
         }
         busy = 0;
@@ -5735,8 +5734,7 @@
         } catch (_) { bad.push(`${t.code} (no connection)`); }
       }
       if (bad.length || noLoc) setInfo(`picked ${ok}/${todo.length}${bad.length ? ` · not: ${bad.join(', ')}` : ''}${noLoc ? ` · ${noLoc} without a location` : ''}`, true);
-      else setInfo(`picked all ${ok} ✓`, false, true);
-      setTimeout(() => location.reload(), bad.length ? 2500 : 400);
+      else setInfo(`picked all ${ok} ✓ · this page has no pick buttons, reload to see it`, false, true); // no auto reload
     }
 
     window.addEventListener('keydown', (e) => {
@@ -5749,7 +5747,10 @@
       // a scanner typing an "a" in a barcode is not you pressing A
       loneKey(e, () => {
         if (!can('pickAll') && !can('truePickAll')) { if (document.querySelector('.pick-all-button')) setInfo('Pick alles is not for your team'); return; }
-        // Picqer's own Pick alles button first (one click, Picqer does the rest)
+        // on a picklist with pick buttons (truePickAll teams): tick the lines on the page itself = no page load,
+        // so Picqer opens its own "Zending maken" right after the last pick. Picqer's Pick alles link loads a new page.
+        if (can('truePickAll') && PID && openLines().length) { if (!isProcessing) truePickAll(); return; }
+        // else Picqer's own Pick alles button (one click, Picqer does the rest)
         const btn = [...document.querySelectorAll('.pick-all-button')].find((b) => b.offsetParent !== null && !b.disabled && !b.dataset.pqLock && !b.classList.contains('disabled'));
         if (btn) { btn.click(); return; }
         // no Pick alles button for this person / picklist: tick every line (only teams with truePickAll)
