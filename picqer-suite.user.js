@@ -76,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.03';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.04';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -2813,8 +2813,13 @@
 
     // ---------- shops ----------
     let shops = [];
-    const selectedShops = new Set(store.get('cb_shops', []) || []);
-    const saveShops = () => { store.set('cb_shops', [...selectedShops]); autoPl = null; }; // only called on clicks, after init
+    // two shop choices: Per combo + Grouped batch share one, Optimized (+ auto batch) has its own → picking a shop to look
+    // for a grouped batch does not slip into the auto batches that are running
+    const shopsGrp = new Set(store.get('cb_shops', []) || []);
+    const shopsOpt = new Set(store.get('cb_shops_opt', null) || store.get('cb_shops', []) || []);
+    let selectedShops = shopsGrp; // the one the Shops button shows (follows the tab)
+    const saveShops = () => { store.set('cb_shops', [...shopsGrp]); store.set('cb_shops_opt', [...shopsOpt]); autoPl = null; }; // only called on clicks, after init
+    const inGrp = (shop) => shopsGrp.has(shop), allShops = () => new Set([...shopsGrp, ...shopsOpt]);
     const shopName = (id) => (shops.find((s) => s.idfulfilment_customer === id) || {}).name || `#${id}`;
     async function loadShops() {
       if (shops.length) return;
@@ -3434,6 +3439,7 @@
       .cb-warn{color:#dc2626;font-weight:600}
       .cb-muted{color:#94a3b8}
       #cb-shops{padding:10px 14px;border-top:1px solid #f1f5f9;display:none}
+      .cb-maxsku{display:inline-flex;align-items:center;gap:4px;margin-right:6px} .cb-maxsku input{width:52px !important;padding:3px 5px;border:1px solid #e2e8f0;border-radius:6px;font-size:12px} .cb-maxsku .cb-btn{padding:3px 8px;font-size:11.5px}
       #cb-shops input[type=text]{width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #e2e8f0;border-radius:6px;margin-bottom:8px;font-size:13px}
       .cb-chips{display:flex;flex-wrap:wrap;gap:6px;max-height:180px;overflow:auto}
       .cb-chip{border:1px solid #e2e8f0;background:#fff;border-radius:999px;padding:4px 10px;cursor:pointer;font-size:12px;font-weight:600;color:#475569}
@@ -3674,6 +3680,9 @@
     };
     function showTab(name) {
       tab = ['single', 'grouped', 'opt', 'iso'].includes(name) ? name : 'single';
+      const was = selectedShops;
+      selectedShops = tab === 'opt' ? shopsOpt : shopsGrp;
+      if (was !== selectedShops) renderChips();
       panel.querySelectorAll('.cb-tab').forEach((x) => x.classList.toggle('on', x.dataset.tab === tab));
       $single.style.display = tab === 'single' ? '' : 'none';
       $grouped.style.display = tab === 'grouped' ? '' : 'none';
@@ -3701,7 +3710,7 @@
       return shops.filter((s) => !q || s.name.toLowerCase().includes(q));
     }
     function renderChips() {
-      $shopBtn.textContent = `Shops (${selectedShops.size})`;
+      $shopBtn.textContent = `Shops (${selectedShops.size})${tab === 'opt' ? ' · optimized' : ''}`;
       $chips.innerHTML = '';
       for (const s of visibleShops()) {
         const c = document.createElement('button');
@@ -3732,12 +3741,12 @@
       optReady = false;
       taken.clear();
       autoPl = null; // auto fetches fresh too
-      if (!selectedShops.size) { $status.textContent = 'No shops selected'; $shops.style.display = 'block'; return; }
+      if (!allShops().size) { $status.textContent = 'No shops selected'; $shops.style.display = 'block'; return; }
       busy = true;
       $scanBtn.disabled = true;
       $snz.disabled = true;
       try {
-        const ids = [...selectedShops];
+        const ids = [...allShops()]; // both choices in one scan, every tab keeps to its own shops
         const counts = new Map();
         const all = [];
         const sts = statusesFor(snoozeMode);
@@ -3762,7 +3771,7 @@
 
         lastGroups = group(all);
         colorOf.clear();
-        [...selectedShops].sort((a, b) => shopName(a).localeCompare(shopName(b))).forEach((s, i) => colorOf.set(s, PALETTE[i % PALETTE.length]));
+        [...allShops()].sort((a, b) => shopName(a).localeCompare(shopName(b))).forEach((s, i) => colorOf.set(s, PALETTE[i % PALETTE.length]));
         const totals = new Map();
         lastGroups.forEach((g) => totals.set(g.shop, (totals.get(g.shop) || 0) + g.picklists.length));
         shopOrder = [...totals.keys()].sort((a, b) => totals.get(b) - totals.get(a));
@@ -3770,7 +3779,7 @@
 
         const nSnz = snzCount(all);
         $status.textContent = `${all.length} picklists · ${lastGroups.length} combos · ${skippedSingles} singles skipped` +
-          `${skippedParked ? ` · ${skippedParked} parked skipped` : ''} · ${selectedShops.size} shop${selectedShops.size === 1 ? '' : 's'}` +
+          `${skippedParked ? ` · ${skippedParked} parked skipped` : ''} · ${allShops().size} shop${allShops().size === 1 ? '' : 's'}` +
           (snoozeMode === 'only' ? ' · only snoozed' : snoozeMode === 'with' ? ` · ${nSnz} snoozed in` : '');
       } catch (e) {
         $status.textContent = 'Error: ' + e.message;
@@ -3972,7 +3981,7 @@
     function renderSingles() {
       if (!lastGroups) return;
       if (!lastGroups.length) { $single.innerHTML = '<div class="cb-empty">No matching combos</div>'; return; }
-      $single.innerHTML = shopOrder.map((shop) => {
+      $single.innerHTML = shopOrder.filter(inGrp).map((shop) => {
         const list = lastGroups.filter((g) => g.shop === shop).sort((a, b) => b.picklists.length - a.picklists.length);
         const n = list.reduce((s, g) => s + g.picklists.length, 0);
         return card(shop, `${list.length} combos · ${n} picklists`, {}, list.map((g) => {
@@ -4022,9 +4031,37 @@
     }
 
     // ---------- tab 2: one grouped batch ----------
+
+    // biggest grouped batch of one shop with at most k different products: the combos that give the most picklists.
+    // Greedy from every combo as a start (combos that add no new SKU always go in), keep the best.
+    function bestWithin(list, k) {
+      const gs = list.map((g) => ({ g, codes: new Set(g.items.map((i) => i.code)), n: g.picklists.length })).filter((x) => x.codes.size <= k);
+      let best = { n: 0, ids: new Set() };
+      for (const seed of gs) {
+        const S = new Set(seed.codes), ids = new Set([seed.g.id]);
+        let n = seed.n;
+        for (;;) {
+          let pick = null, score = -1;
+          for (const x of gs) {
+            if (ids.has(x.g.id)) continue;
+            let add = 0;
+            for (const c of x.codes) if (!S.has(c)) add++;
+            if (S.size + add > k) continue;
+            const sc = add === 0 ? Infinity : x.n / add;
+            if (sc > score || (sc === score && pick && x.n > pick.n)) { score = sc; pick = x; }
+          }
+          if (!pick) break;
+          ids.add(pick.g.id); n += pick.n;
+          for (const c of pick.codes) S.add(c);
+        }
+        if (n > best.n) best = { n, ids };
+      }
+      return best.ids;
+    }
+    const beFirst = () => store.get('cb_befirst', false) === true;
     function renderGrouped() {
       if (!lastGroups) return;
-      const shopsLeft = shopOrder.filter((s) => orderedGroups(s).length);
+      const shopsLeft = shopOrder.filter((s) => inGrp(s) && orderedGroups(s).length);
       if (!shopsLeft.length) { $grouped.innerHTML = `<div class="cb-empty">${lastGroups.length ? 'Nothing left to group' : 'No matching combos'}</div>`; return; }
       let html = '';
       shopsLeft.forEach((shop, si) => {
@@ -4058,14 +4095,15 @@
           </div>`;
         }).join('');
         const left = `<input type="checkbox" class="cb-chk" data-act="shopchk" data-shop="${shop}" title="Select whole shop" ${nSel && nSel === list.length ? 'checked' : ''} data-ind="${nSel > 0 && nSel < list.length ? 1 : 0}">`;
-        const right = `<div class="cb-ord"><button data-act="sup" data-shop="${shop}" ${si === 0 ? 'disabled' : ''}>▲</button><button data-act="sdown" data-shop="${shop}" ${si === shopsLeft.length - 1 ? 'disabled' : ''}>▼</button></div>`;
+        const mk = (store.get('cb_maxsku', {}) || {})[shop] || '';
+        const right = `<span class="cb-maxsku" title="Max different products (SKUs) for this shop: picks the combos that give the most picklists with at most that many SKUs"><input type="number" min="1" max="99" placeholder="max" value="${esc(String(mk))}" data-shop="${shop}"><button class="cb-btn" data-act="maxsku" data-shop="${shop}">SKUs ✓</button></span><div class="cb-ord"><button data-act="sup" data-shop="${shop}" ${si === 0 ? 'disabled' : ''}>▲</button><button data-act="sdown" data-shop="${shop}" ${si === shopsLeft.length - 1 ? 'disabled' : ''}>▼</button></div>`;
         const sel = list.filter((g) => g.checked);
         html += card(shop, `${list.length} combos · ${n} picklists · ${skuCount(list)} SKUs${nSel ? ` · <b>${nSel} selected · ${skuCount(sel)} SKUs</b>` : ''}`, { left, right }, rows);
       });
       html += `<div class="cb-bar">
         <div class="cb-strip"></div>
         <div class="cb-barrow"><div class="cb-sum"></div>
-          <div class="cb-acts"><select class="cb-sel cb-gassign" title="Who picks this MEGAMULTI">${assignOptions(gAssign)}</select><button class="cb-btn" data-act="opt">Optimize order</button><button class="cb-go" data-act="create">Create MEGAMULTI</button></div></div>
+          <div class="cb-acts"><select class="cb-sel cb-gbe" title="Where the ${esc(HL_LABEL)} picklists go in the MEGAMULTI"><option value="last"${!beFirst() ? ' selected' : ''}>${esc(HL_LABEL)} last per combo</option><option value="first"${beFirst() ? ' selected' : ''}>${esc(HL_LABEL)} all first</option></select><select class="cb-sel cb-gassign" title="Who picks this MEGAMULTI">${assignOptions(gAssign)}</select><button class="cb-btn" data-act="opt">Optimize order</button><button class="cb-go" data-act="create">Create MEGAMULTI</button></div></div>
       </div>`;
       $grouped.innerHTML = html;
       $grouped.querySelectorAll('[data-ind="1"]').forEach((el) => (el.indeterminate = true));
@@ -4086,7 +4124,7 @@
 
     function selectedSeq() {
       const out = [];
-      for (const shop of shopOrder) for (const g of orderedGroups(shop)) if (g.checked) out.push(g);
+      for (const shop of shopOrder) if (inGrp(shop)) for (const g of orderedGroups(shop)) if (g.checked) out.push(g);
       return out;
     }
 
@@ -4106,7 +4144,7 @@
       const perShop = shopSkus(seq);
       $sum.innerHTML = seq.length
         ? `<b>${n}</b> picklists · ${seq.length} combos${nShops > 1 ? ` · ${nShops} shops` : ''} · <b>${changes}</b> product change${changes === 1 ? '' : 's'}` +
-          `${nBe ? ` · ${nBe} ${esc(HL_LABEL)} last per combo` : ''}${nSnz ? ` · ${nSnz} snoozed` : ''}${wh > 1 ? ' · <span class="cb-warn">mixed warehouses</span>' : ''}` +
+          `${nBe ? ` · ${nBe} ${esc(HL_LABEL)} ${beFirst() ? 'first' : 'last per combo'}` : ''}${nSnz ? ` · ${nSnz} snoozed` : ''}${wh > 1 ? ' · <span class="cb-warn">mixed warehouses</span>' : ''}` +
           `<div class="cb-shopskus">${perShop.map((x) => `<span style="--c:${colorOf.get(x.shop) || '#64748b'}"><i></i>${esc(shopName(x.shop))} <b>${x.skus}</b> SKU${x.skus === 1 ? '' : 's'}</span>`).join('')}` +
           `${perShop.length > 1 ? `<span class="cb-muted">${skuCount(seq)} SKUs total</span>` : ''}</div>`
         : '<span class="cb-muted">Tick combos or a whole shop</span>';
@@ -4134,6 +4172,10 @@
 
     $grouped.addEventListener('change', (e) => {
       if (e.target.matches('.cb-gassign')) { gAssign = e.target.value; store.set('cb_gassign', gAssign); }
+      if (e.target.matches('.cb-gbe')) { store.set('cb_befirst', e.target.value === 'first'); refreshFooter(); }
+    });
+    $grouped.addEventListener('keydown', (e) => { // Enter in a max SKUs box = pick
+      if (e.key === 'Enter' && e.target.matches('.cb-maxsku input')) { e.preventDefault(); $grouped.querySelector(`[data-act="maxsku"][data-shop="${e.target.dataset.shop}"]`)?.click(); }
     });
     $grouped.addEventListener('click', (e) => {
       if (busy) return;
@@ -4144,6 +4186,15 @@
       if (el.disabled) return;
       const act = el.dataset.act;
       if (act === 'chk' && g) { g.checked = el.checked; renderGrouped(); }
+      else if (act === 'maxsku') {
+        const shop = Number(el.dataset.shop), inp = $grouped.querySelector(`.cb-maxsku input[data-shop="${shop}"]`), k = Math.max(1, parseInt(inp && inp.value, 10) || 0);
+        if (!k) return;
+        const all = store.get('cb_maxsku', {}) || {}; all[shop] = k; store.set('cb_maxsku', all);
+        const pick = bestWithin(orderedGroups(shop), k);
+        orderedGroups(shop).forEach((x) => (x.checked = pick.has(x.id)));
+        if (!pick.size) alert(`No combo of ${shopName(shop)} fits in ${k} SKU${k === 1 ? '' : 's'}`);
+        renderGrouped();
+      }
       else if (act === 'shopchk') { const shop = Number(el.dataset.shop); orderedGroups(shop).forEach((x) => (x.checked = el.checked)); renderGrouped(); }
       else if ((act === 'up' || act === 'down') && g) {
         const ids = orderedGroups(g.shop).map((x) => x.id);
@@ -4169,12 +4220,15 @@
       const total = seq.reduce((s, g) => s + g.picklists.length, 0);
       const nShops = new Set(seq.map((g) => g.shop)).size;
       // letter order: combo after combo, inside each combo the BE pick-up picklists last
-      const plan = seq.flatMap((g) => g.picklists.filter((p) => !hasHlTag(p)).concat(g.picklists.filter(hasHlTag)));
+      // or (option) every BE pick-up picklist first, so that is done, then the combos as usual
+      const plan = beFirst()
+        ? seq.flatMap((g) => g.picklists.filter(hasHlTag)).concat(seq.flatMap((g) => g.picklists.filter((p) => !hasHlTag(p))))
+        : seq.flatMap((g) => g.picklists.filter((p) => !hasHlTag(p)).concat(g.picklists.filter(hasHlTag)));
       const nBe = plan.filter(hasHlTag).length;
       const nSnz = snzCount(plan);
       if (!confirm(`Create 1 batch with ${total} picklists · ${seq.length} combos${nShops > 1 ? ` · ${nShops} shops` : ''}, in this order?` +
         `\nSKUs: ${shopSkus(seq).map((x) => `${shopName(x.shop)} ${x.skus}`).join(' · ')}` +
-        `${nBe ? `\n${nBe} ${HL_LABEL} picklist${nBe === 1 ? '' : 's'} go last in their combo` : ''}${snzNote(nSnz)}`)) return;
+        `${nBe ? `\n${nBe} ${HL_LABEL} picklist${nBe === 1 ? '' : 's'} ${beFirst() ? 'go first in the batch (all of them), then the combos' : 'go last in their combo'}` : ''}${snzNote(nSnz)}`)) return;
       busy = true;
       $scanBtn.disabled = true;
       $grouped.querySelectorAll('button, input').forEach((el) => (el.disabled = true));
@@ -4455,7 +4509,7 @@
     }
 
     function optShown() {
-      return optGroups.filter((g) => g.batches.length || g.done.length).sort((a, b) => b.free - a.free || shopName(a.shop).localeCompare(shopName(b.shop)));
+      return optGroups.filter((g) => shopsOpt.has(g.shop) && (g.batches.length || g.done.length)).sort((a, b) => b.free - a.free || shopName(a.shop).localeCompare(shopName(b.shop)));
     }
     function optSelected() {
       const out = [];
@@ -4902,7 +4956,7 @@
       for (const pl of list) {
         if (!pl || seen.has(pl.idpicklist)) continue;
         seen.add(pl.idpicklist);
-        if (String(pl.idwarehouse) !== String(wid) || taken.has(pl.idpicklist) || !selectedShops.has(pl.idfulfilment_customer) || !beOk(pl)) continue;
+        if (String(pl.idwarehouse) !== String(wid) || taken.has(pl.idpicklist) || !shopsOpt.has(pl.idfulfilment_customer) || !beOk(pl)) continue;
         const ck = classify(pl, NEW);
         if (!ck || typeof ck === 'string') continue;
         const shop = pl.idfulfilment_customer;
@@ -4949,7 +5003,7 @@
     async function autoNext(wid) {
       if (!autoPl || autoPl.wid !== wid || Date.now() - autoPl.at > AUTO_FRESH_MS) {
         const list = [];
-        await pool([...selectedShops], 3, async (id) => { list.push(...(await paginate(`/picklists?idfulfilment_customer=${id}&status=new`))); });
+        await pool([...shopsOpt], 3, async (id) => { list.push(...(await paginate(`/picklists?idfulfilment_customer=${id}&status=new`))); });
         autoPl = { at: Date.now(), wid, list, plan: null };
       }
       if (!autoPl.plan || autoPl.plan.k !== optMax || autoPl.plan.some((b) => b.ms.some((m) => taken.has(m.pl.idpicklist)))) {
@@ -5090,7 +5144,7 @@
       autoRunning = true;
       try {
         if (!autoUsers.length) { autoErr = 'Nobody to watch'; return; }
-        if (!selectedShops.size) { autoErr = 'No shops ticked'; return; }
+        if (!shopsOpt.size) { autoErr = 'No shops ticked (Optimized tab)'; return; }
         loadShops().catch(() => {});
         loadUsers().catch(() => {});
         await loadWarehouses();
@@ -5143,11 +5197,11 @@
       if (autoOn) { ls.set(AUTO_OFF, Date.now()); autoStop = ''; setAutoOn(false); return; } // off in every tab of this PC
       if (!AUTO_TOP) { alert('Open Picqer in its own tab for auto batch'); return; }
       if (!autoUsers.length) { alert('Add who should get batches first'); return; }
-      if (!selectedShops.size) { alert('Tick shops first (Shops button at the top)'); return; }
+      if (!shopsOpt.size) { alert('Tick shops first (Shops button at the top, on the Optimized tab)'); return; }
       await loadWarehouses();
       const wid = autoWhId();
       if (!wid) { alert('Pick the warehouse first'); renderAuto(); return; }
-      if (!confirm(`Auto batch ON for: ${autoUsers.map(userName).join(', ')}\n${whNameOf(wid)} · ${[...selectedShops].map(shopName).join(', ')} · always exactly ${optMax} picklists per batch (the Max box)\n\n` +
+      if (!confirm(`Auto batch ON for: ${autoUsers.map(userName).join(', ')}\n${whNameOf(wid)} · ${[...shopsOpt].map(shopName).join(', ')} · always exactly ${optMax} picklists per batch (the Max box)\n\n` +
         `Every time one of them has picked everything (collected = total), the batch of ${optMax} with the fewest SKUs gets made and assigned to them. ` +
         `That can be 2 shops together when that means fewer SKUs. Less than ${optMax} left: it waits for more.\n` +
         'Only active picklists (no snoozed). Keep this tab open and use it on 1 PC only.')) return;
@@ -6335,13 +6389,15 @@
     return true;
   }
   const SKIN_VARS = ['--th', '--ah', '--as', '--acc', '--on-acc', '--hbg'];
+  // Ahmad can switch skins off for one person (Shift+9 → that person → Skins)
+  const noSkinMe = () => { try { return !!(JSON.parse(localStorage.getItem('pqsuite_noskin_v1') || '{}') || {})[ME.id]; } catch (_) { return false; } };
   const LS_SKIN_LAST = 'pqsuite_skin_last_v1'; // the skin this PC showed last: put on right away on the next page (no white flash)
   let skinNow = EARLY_SKIN, skinBuilt = false;
   window.addEventListener('pq-flags', () => { skinBuilt = false; const m = ON_LOGIN ? {} : (skinOf(ME.id) || {}); applySkin(m.id, m.color); }); // skins switched off / on for everyone
   // color = 'voidescent' or nothing · only animated skins take a color
   function applySkin(id, color) {
     if (id === 'voidescent') { id = 'eclipse'; color = 'voidescent'; } // the old Voidescent skin = Eclipse in the Voidescent color
-    id = SKIN_LOOK[id] && !SKIN_LOOK[id].color && !flagOff('skins') && can('skins') ? id : null; // off for everyone (Shift+9) or not for this team
+    id = SKIN_LOOK[id] && !SKIN_LOOK[id].color && !flagOff('skins') && can('skins') && !noSkinMe() ? id : null; // off for everyone (Shift+9), not for this team, or off for this person
     const k = SKIN_LOOK[id];
     const vd = !!(k && color === 'voidescent' && animated(k));
     const key = id ? id + (vd ? '+void' : '') : null;
@@ -7630,6 +7686,7 @@
     function setProf(p) {
       if (!p) return p;
       prof = p;
+      try { const m = JSON.parse(localStorage.getItem('pqsuite_noskin_v1') || '{}') || {}; if (!!m[ME_ID] !== !!p.noSkins) { if (p.noSkins) { m[ME_ID] = 1; localStorage.removeItem('pqsuite_skin_last_v1'); } else delete m[ME_ID]; localStorage.setItem('pqsuite_noskin_v1', JSON.stringify(m)); skinBuilt = false; } } catch (_) {}
       skinSave(ME_ID, p.skin, p.color);
       applySkin(p.skin, p.color);
       lsSet(LS_PROF, { id: ME_ID, at: Date.now(), p });
@@ -8037,6 +8094,7 @@
     let tryT = null;
     function trySkin(id, color) {
       if (flagOff('skins') || !can('skins')) return toast('skins are off right now');
+      if (noSkinMe()) return toast('skins are off for you');
       clearInterval(tryT);
       document.getElementById('pq-try')?.remove();
       close('pq-pf-ov');
@@ -8655,6 +8713,7 @@
           <div class="ad-r"><label>Item</label><select id="ad-item">${opt(admItems().map((k) => [k, itemDef(k).name]))}</select><input type="number" id="ad-in" value="1" min="1"><button class="buy" data-ad="item">Give</button><button data-ad="unitem">Take</button></div>
           <div class="ad-r"><label>Skin</label><select id="ad-skin">${opt(skins)}</select><button class="buy" data-ad="skin">Give</button><button data-ad="unskin">Take</button></div>
           <div class="ad-r"><label>Pass</label>${p.pass && p.pass.owned ? '<button data-ad="unpass">Take pass</button>' : '<button class="buy" data-ad="pass">Give pass</button>'}<input type="number" id="ad-xp" value="1000"><button data-ad="xp">+ XP</button></div>
+          <div class="ad-r"><label>Skins</label>${p.noSkins ? '<button class="buy" data-ad="noskins-on">Turn skins on</button><span style="font-size:11.5px;color:#dc2626;margin-left:6px">off for this person</span>' : '<button data-ad="noskins-off">Turn skins off</button><span style="font-size:11.5px;color:#64748b;margin-left:6px">on</span>'}</div>
           <div class="ad-r"><label>Effects</label><button data-ad="clear">Unfreeze</button><input type="number" id="ad-bm" value="30"><button data-ad="boost">Boost min</button></div>
           <div class="ad-r"><label>Message</label><button data-ad-msg>📩 Send them a message</button></div>
         </div>`;
@@ -8676,6 +8735,7 @@
           <div class="ad-r"><label>Logs</label><input id="ad-hlog" placeholder="Discord webhook URL" value="${escHtml((adm.hooks || {}).log || '')}"><button data-adh="test-log">Test</button></div>
           <div class="ad-r"><label>Report</label><input id="ad-hrep" placeholder="Discord webhook URL" value="${escHtml((adm.hooks || {}).report || '')}"><input id="ad-hat" type="time" value="${escHtml((adm.hooks || {}).reportAt || '22:30')}"><button data-adh="test-report">Send now</button></div>
           <div class="ad-r"><label>Admin</label><input id="ad-hadm" placeholder="Discord webhook URL for Shift+9 actions (empty = Logs)" value="${escHtml((adm.hooks || {}).admin || '')}"><button data-adh="test-admin">Test</button></div>
+          <div class="ad-r"><label>Game</label><input id="ad-hgame" placeholder="Discord webhook URL for every trade + skin crate spin (empty = Admin, else Logs)" value="${escHtml((adm.hooks || {}).game || '')}"><button data-adh="test-game">Test</button></div>
           <div class="ad-r"><label></label><button class="buy" data-adh="save">Save</button></div></div>` : ''}
         ${adm.annOpen ? annBox() : ''}
         ${adm.log ? `<div class="ad-log">${adm.log.map((x) => `<div><span>${new Date(x.at).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>${escHtml(x.what.replace(/→ (\d+)$/, (m, id) => '→ ' + ((ppl.find((y) => y.id === id) || {}).name || '#' + id)))}${x.id && x.id !== '32247' && !/^admin/.test(x.what) ? ` · ${escHtml((ppl.find((y) => y.id === String(x.id)) || {}).name || '#' + x.id)}` : ''}</div>`).join('') || '–'}</div>` : ''}
@@ -8712,10 +8772,10 @@
         showAdmin();
       };
       ov.querySelectorAll('[data-adh]').forEach((b) => (b.onclick = async () => {
-        const hooks = { log: ov.querySelector('#ad-hlog').value, report: ov.querySelector('#ad-hrep').value, reportAt: ov.querySelector('#ad-hat').value || '22:30', admin: ov.querySelector('#ad-hadm').value };
+        const hooks = { log: ov.querySelector('#ad-hlog').value, report: ov.querySelector('#ad-hrep').value, reportAt: ov.querySelector('#ad-hat').value || '22:30', admin: ov.querySelector('#ad-hadm').value, game: ov.querySelector('#ad-hgame').value };
         b.disabled = true;
         let j = await adminPost('hooks', '', { hooks }).catch((e) => ({ err: e.message }));
-        if (!j.err && b.dataset.adh !== 'save') j = await adminPost('hooks', '', { test: b.dataset.adh === 'test-report' ? 'report' : b.dataset.adh === 'test-admin' ? 'admin' : 'log' }).catch((e) => ({ err: e.message }));
+        if (!j.err && b.dataset.adh !== 'save') j = await adminPost('hooks', '', { test: b.dataset.adh === 'test-report' ? 'report' : b.dataset.adh === 'test-admin' ? 'admin' : b.dataset.adh === 'test-game' ? 'game' : 'log' }).catch((e) => ({ err: e.message }));
         if (j.hooks) adm.hooks = j.hooks;
         adm.note = j.err || (b.dataset.adh === 'save' ? 'saved ✓' : 'sent ✓ · check Discord');
         showAdmin();
@@ -8779,9 +8839,10 @@
       ov.querySelectorAll('[data-ad]').forEach((b) => (b.onclick = async () => {
         const k = b.dataset.ad;
         const body = k === 'coins' ? { n: +val('ad-coins') } : k === 'coins-' ? { n: -Math.abs(+val('ad-coins')) } : k === 'crate' || k === 'uncrate' ? { what: val('ad-tier'), n: +val('ad-cn') }
+          : k === 'noskins-off' ? { on: true } : k === 'noskins-on' ? { on: false }
           : k === 'item' || k === 'unitem' ? { what: val('ad-item'), n: +val('ad-in') } : k === 'skin' || k === 'unskin' ? { what: val('ad-skin') } : k === 'xp' ? { n: +val('ad-xp') } : k === 'boost' ? { n: +val('ad-bm') } : {};
         b.disabled = true;
-        const j = await adminPost(k === 'coins-' ? 'coins' : k, adm.who, body).catch((e) => ({ err: e.message }));
+        const j = await adminPost(k === 'coins-' ? 'coins' : /^noskins/.test(k) ? 'noskins' : k, adm.who, body).catch((e) => ({ err: e.message }));
         if (j.profile) adm.p = j.profile;
         adm.note = j.err || '✓';
         if (adm.who === ME_ID && j.profile) setProf(j.profile);
@@ -8871,7 +8932,7 @@
    * ========================================================================= */
   //  This file is public, so only a salted PBKDF2 hash is here, never the password. Unlocked = 15 min in this tab.
   //  It's a lock on the screen: the worker itself is guarded by ADMIN_KEY, GitHub by the token.
-  const LOCK = { salt: '552282d370b4989bba4b9bf2597f0038', hash: 'fa7c6df84b769f1af88e5801d9789de939bf5bbbc60195c9315e9a6720e7ced0', iter: 250000, key: 'pqsuite_unlock_v1', min: 15 };
+  const LOCK = { salt: '7213dfd117f3808a19c087759fe278d9', hash: '7e46f5e623497f130994037d3d0d18f8ec61e6e610ad2a4d36fd727aaac85ab1', iter: 250000, key: 'pqsuite_unlock_v2', min: 15 };
   async function lockCheck(pw) {
     const hexb = (h) => new Uint8Array(h.match(/../g).map((x) => parseInt(x, 16)));
     const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);

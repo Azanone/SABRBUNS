@@ -11,7 +11,7 @@
 //   PROXIES      text    user ids that never count, comma separated (optional)
 //   ADMIN_KEY    secret  lets POST /admin/grant {id, coins} with header X-Admin-Key add or take coins (optional)
 import { DurableObject } from 'cloudflare:workers';
-import { newState, tick, profile, buy, equip, paint, grant, totals, crate, pickTick, pickBoard, chart, openDrop, useItem, tradeOp, tradesFor, buyPass, adminOp, OWNER, shiftReport, reportWhs, fxOp, dailyLogin, errPoints, friendOp, chatSend, chatRead, pairKey, liveDue, liveTick, liveBoard, unboundList, LIVE_ACTIVE_MIN, annFor, annSeen } from './game.js';
+import { SKINS, newState, tick, profile, buy, equip, paint, grant, totals, crate, pickTick, pickBoard, chart, openDrop, useItem, tradeOp, tradesFor, buyPass, adminOp, OWNER, shiftReport, reportWhs, fxOp, dailyLogin, errPoints, friendOp, chatSend, chatRead, pairKey, liveDue, liveTick, liveBoard, unboundList, LIVE_ACTIVE_MIN, annFor, annSeen } from './game.js';
 import { newStudy, studyTick, studyView, studyActive } from './study.js';
 
 const ams = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
@@ -361,8 +361,12 @@ export class Game extends DurableObject {
   }
   async trade(id, op, b) {
     const st = await this.load();
+    const before = new Set(Object.values(st.trades || {}).filter((t) => t.status === 'done').map((t) => t.id));
     const res = tradeOp(st, id, op, b, Date.now());
     await this.ctx.storage.put('state', st);
+    // finished trades → Discord (game webhook, else admin, else logs)
+    const done = Object.values(st.trades || {}).filter((t) => t.status === 'done' && !before.has(t.id));
+    if (done.length) await this.gameDiscord(done.map((t) => ({ kind: 'trade', t }))).catch((e) => console.log('trade discord', e.message));
     return { ...res, trades: tradesFor(st, String(id), Date.now()) };
   }
   async pass(id) {
@@ -382,7 +386,7 @@ export class Game extends DurableObject {
     if (res.ok && fresh.length) await this.adminDiscord(st, fresh, op === 'announce' ? b : null).catch((e) => console.log('admin discord', e.message));
     if (res.ok && op !== 'look' && op !== 'log' && op !== 'anns' && !(op === 'flags' && !b.flags) && !(op === 'hooks' && !b.hooks) && !(op === 'goal' && !b.goal)) await this.ctx.storage.put('state', st);
     if (op === 'hooks' && b.test) {
-      const which = b.test === 'report' ? 'report' : b.test === 'admin' ? 'admin' : 'log';
+      const which = b.test === 'report' ? 'report' : b.test === 'admin' ? 'admin' : b.test === 'game' ? 'game' : 'log';
       const url = (st.hooks || {})[which];
       if (!url) return { ...res, err: 'no webhook for that yet' };
       if (which === 'report') {
@@ -390,10 +394,26 @@ export class Game extends DurableObject {
         for (const w of reportWhs(st, today)) { const r = await discord(url, shiftReport(st, today, nm, w)); if (!r.ok) return { ...res, err: `Discord said ${r.status}` }; }
         return res;
       }
-      const r = await discord(url, which === 'admin' ? '✅ Picqer Suite admin log webhook works' : '✅ Picqer Suite log webhook works');
+      const r = await discord(url, which === 'admin' ? '✅ Picqer Suite admin log webhook works' : which === 'game' ? '✅ Picqer Suite game webhook works (trades + spins)' : '✅ Picqer Suite log webhook works');
       return { ...res, ...(r.ok ? {} : { err: `Discord said ${r.status}` }) };
     }
     return { ...res, ...(target && st.acct[target] ? { profile: profile(st, target, amsNow().slice(0, 10)) } : {}) };
+  }
+  // trades + skin crate spins to Discord as they happen · names read from Picqer (never written)
+  async gameDiscord(evs) {
+    const st = await this.load();
+    const url = (st.hooks || {}).game || (st.hooks || {}).admin || (st.hooks || {}).log;
+    if (!url) return;
+    const nm = await this.userNames().catch(() => ({}));
+    const who = (id) => nm[id] || `#${id}`, t = amsNow().slice(11, 16);
+    const skn = (s) => (SKINS.find((x) => x.id === s) || { name: s }).name;
+    const side = (o) => { const p = []; if (o.coins) p.push(`${Math.round(o.coins).toLocaleString('nl-NL')} coins`); for (const s of o.skins || []) p.push(skn(s)); if ((o.uids || []).length) p.push(`${o.uids.length} item${o.uids.length > 1 ? 's' : ''}/crate${o.uids.length > 1 ? 's' : ''}`); return p.join(', ') || 'nothing'; };
+    const lines = evs.map((e) => {
+      if (e.kind === 'trade') { const x = e.t; return `🤝 \`${t}\` **${who(x.from)}** ⇄ **${who(x.to)}** · ${who(x.from)} gave ${side(x.offer[x.from] || {})} · ${who(x.to)} gave ${side(x.offer[x.to] || {})}`; }
+      const r = e.res;
+      return `🎰 \`${t}\` **${who(e.id)}** spun the skin crate → **${skn(r.won)}**${r.dup ? ` (dupe, +${Math.round(r.back).toLocaleString('nl-NL')} coins back)` : ''}${r.pity ? ' · pity' : ''}`;
+    });
+    await discord(url, lines.join('\n'));
   }
   // Shift+9 actions to Discord as they happen · ids → names (read from Picqer, never written)
   async adminDiscord(st, lines, ann) {
@@ -511,6 +531,7 @@ export class Game extends DurableObject {
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const res = kind === 'grant' ? grant(st, id, skin) : kind === 'crate' ? crate(st, id, rnd) : kind === 'buy' ? buy(st, id, skin, amsNow().slice(0, 10)) : kind === 'fx' ? fxOp(st, id, skin) : kind === 'color' ? paint(st, id, skin) : equip(st, id, skin);
     if (res.ok) await this.ctx.storage.put('state', st);
+    if (res.ok && kind === 'crate') await this.gameDiscord([{ kind: 'spin', id: String(id), res }]).catch((e) => console.log('spin discord', e.message));
     return { ...res, profile: profile(st, id, amsNow().slice(0, 10), Date.now(), 392) };
   }
 }
