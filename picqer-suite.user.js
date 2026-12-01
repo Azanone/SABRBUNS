@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.06
+// @version      4.07
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -76,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.06';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.07';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -5707,7 +5707,7 @@
           setTimeout(() => {
             if (isClosed()) return;
             const stale = [...document.querySelectorAll('.picklist-product-list__item')].some((it) => lineLeft(it) > 0);
-            if (!stale) return;
+            if (!stale) return confirmShip(null); // Picqer opened its own popup: press its Zending maken
             ss.set('pq_pa_ship', String(PID));
             location.reload();
           }, 2500);
@@ -5762,10 +5762,7 @@
       // a scanner typing an "a" in a barcode is not you pressing A
       loneKey(e, () => {
         if (!can('pickAll') && !can('truePickAll')) { if (document.querySelector('.pick-all-button')) setInfo('Pick alles is not for your team'); return; }
-        // on a picklist with pick buttons (truePickAll teams): tick the lines on the page itself = no page load,
-        // so Picqer opens its own "Zending maken" right after the last pick. Picqer's Pick alles link loads a new page.
-        if (can('truePickAll') && PID && openLines().length) { if (!isProcessing) truePickAll(); return; }
-        // else Picqer's own Pick alles button (one click, Picqer does the rest)
+        // people with Picqer's own Pick alles button: A = that button (one click, Picqer does the rest)
         const btn = [...document.querySelectorAll('.pick-all-button')].find((b) => b.offsetParent !== null && !b.disabled && !b.dataset.pqLock && !b.classList.contains('disabled'));
         if (btn) { btn.click(); return; }
         // no Pick alles button for this person / picklist: tick every line (only teams with truePickAll)
@@ -5775,14 +5772,37 @@
 
     if (!PID) return; // batch page, singles etc: only the A key
     // after a pick all without pick buttons (the page reloaded to show the picks): press Picqer's "Zending maken"
+    // Picqer's "Zending maken" popup (profile is preselected, weight filled in): press its blue Zending maken once
+    const shipBtns = (root) => [...root.querySelectorAll('button, input[type="submit"], a.btn, a[role="button"]')].filter((b) => b.offsetParent !== null && !b.disabled && SHIPRX.test(b.textContent || b.value || ''));
+    function confirmShip(first) {
+      const before = new Set(shipBtns(document)); // the popup's button is a new one
+      let n = 0;
+      const look = () => {
+        const dlg = [...document.querySelectorAll('.modal, [role="dialog"], .dialog, .vfm, .popup')].find((d) => d.offsetParent !== null && /zending maken/i.test(d.textContent || ''));
+        const all = shipBtns(document);
+        const go = (dlg && shipBtns(dlg).find((b) => b !== first)) || all.find((b) => b !== first && !before.has(b))
+          || (!first && all.length > 1 ? all[all.length - 1] : null); // popup already open: its button comes last in the page
+        if (go) {
+          const box = dlg || go.closest('form, section, div[class*="modal" i], div[class*="dialog" i]') || document;
+          const w = box.querySelector('input[name*="weight" i], input[id*="weight" i], input[name*="gewicht" i]') || box.querySelector('input[type="number"]');
+          if (w && !String(w.value).trim()) return setInfo('fill in the weight, then Zending maken', true); // never send it without a weight
+          setInfo('making the shipment ✓', false, true);
+          go.click();
+          return;
+        }
+        if (++n < 25) setTimeout(look, 200); // the popup takes a moment
+        else setInfo('press Zending maken in the popup', true);
+      };
+      setTimeout(look, 300);
+    }
+    const SHIPRX = /^\s*(zending maken|zending aanmaken|maak zending|create shipment)\s*$/i;
     if (ss.get('pq_pa_ship') === String(PID)) {
       ss.del('pq_pa_ship');
-      const SHIPRX = /^\s*(zending maken|zending aanmaken|maak zending|create shipment|verzenden)\s*$/i;
       let n = 0;
       const tryShip = () => {
         if (isClosed()) return setInfo('done ✓');
         const btn = [...document.querySelectorAll('button, a.btn, a[role="button"], input[type="submit"]')].find((b) => b.offsetParent !== null && !b.disabled && SHIPRX.test(b.textContent || b.value || ''));
-        if (btn) { setInfo('making the shipment…', false, true); btn.click(); return; }
+        if (btn) { setInfo('making the shipment…', false, true); btn.click(); confirmShip(btn); return; }
         if (++n < 20) setTimeout(tryShip, 300); // Picqer draws its buttons a moment after load
         else { setInfo('everything picked ✓ · press Zending maken', true); try { diag && diag('PICKALL', 'no Zending maken button found'); } catch (_) {} }
       };
