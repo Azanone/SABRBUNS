@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.05
+// @version      4.06
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -76,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.05';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.06';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -5700,7 +5700,18 @@
         setInfo('picking everything…', false, true);
         const res = await pickByLines();
         isProcessing = false;
-        if (res === 'done') setInfo('everything picked ✓', false, true); // Picqer opens its own "Zending maken" popup
+        if (res === 'done') {
+          setInfo('everything picked ✓', false, true); // Picqer opens its own "Zending maken" popup
+          // the page did not follow (lines still look open while Picqer said OK to every pick)? then Picqer won't
+          // open Zending maken either: reload once and press Zending maken ourselves. Page shows all picked = leave it to Picqer
+          setTimeout(() => {
+            if (isClosed()) return;
+            const stale = [...document.querySelectorAll('.picklist-product-list__item')].some((it) => lineLeft(it) > 0);
+            if (!stale) return;
+            ss.set('pq_pa_ship', String(PID));
+            location.reload();
+          }, 2500);
+        }
         return;
       }
       if ([...document.querySelectorAll('.picklist-product-list__item')].length && ![...document.querySelectorAll('.picklist-product-list__item')].some((it) => lineLeft(it) > 0)) {
@@ -5734,7 +5745,11 @@
         } catch (_) { bad.push(`${t.code} (no connection)`); }
       }
       if (bad.length || noLoc) setInfo(`picked ${ok}/${todo.length}${bad.length ? ` · not: ${bad.join(', ')}` : ''}${noLoc ? ` · ${noLoc} without a location` : ''}`, true);
-      else setInfo(`picked all ${ok} ✓ · this page has no pick buttons, reload to see it`, false, true); // no auto reload
+      else setInfo(`picked all ${ok} ✓ · making the shipment…`, false, true);
+      // this page has no pick buttons, so Picqer can't see the picks yet: reload once and press Picqer's own
+      // "Zending maken" button right after (see shipAfterPick below)
+      if (!bad.length && !noLoc) ss.set('pq_pa_ship', String(PID));
+      setTimeout(() => location.reload(), bad.length ? 2500 : 300);
     }
 
     window.addEventListener('keydown', (e) => {
@@ -5759,6 +5774,20 @@
     });
 
     if (!PID) return; // batch page, singles etc: only the A key
+    // after a pick all without pick buttons (the page reloaded to show the picks): press Picqer's "Zending maken"
+    if (ss.get('pq_pa_ship') === String(PID)) {
+      ss.del('pq_pa_ship');
+      const SHIPRX = /^\s*(zending maken|zending aanmaken|maak zending|create shipment|verzenden)\s*$/i;
+      let n = 0;
+      const tryShip = () => {
+        if (isClosed()) return setInfo('done ✓');
+        const btn = [...document.querySelectorAll('button, a.btn, a[role="button"], input[type="submit"]')].find((b) => b.offsetParent !== null && !b.disabled && SHIPRX.test(b.textContent || b.value || ''));
+        if (btn) { setInfo('making the shipment…', false, true); btn.click(); return; }
+        if (++n < 20) setTimeout(tryShip, 300); // Picqer draws its buttons a moment after load
+        else { setInfo('everything picked ✓ · press Zending maken', true); try { diag && diag('PICKALL', 'no Zending maken button found'); } catch (_) {} }
+      };
+      setTimeout(tryShip, 400);
+    }
     prune();
     arrival = takeChain();
     const warn = ss.get('an_warn');
