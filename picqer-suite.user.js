@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.12
+// @version      4.13
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -1891,14 +1891,14 @@
         #pq-st table{width:100%;border-collapse:collapse;font-size:12px} #pq-st th{text-align:left;color:#64748b;font-weight:600;padding:5px 6px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
         #pq-st td{padding:5px 6px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums;white-space:nowrap} #pq-st td.n{text-align:right} #pq-st th.n{text-align:right}
         #pq-st .pc{font-weight:800;padding:1px 6px;border-radius:5px} #pq-st .pc.g{background:#dcfce7;color:#166534} #pq-st .pc.o{background:#fef3c7;color:#92400e} #pq-st .pc.b{background:#fee2e2;color:#991b1b}
-        #pq-st .st{font-size:11px;padding:1px 6px;border-radius:5px;background:#f1f5f9;color:#475569} #pq-st .st.picking{background:#e0e7ff;color:#3730a3} #pq-st .st.done{background:#dcfce7;color:#166534}
+        #pq-st .st{font-size:11px;padding:1px 6px;border-radius:5px;background:#f1f5f9;color:#475569} #pq-st .st.picking{background:#e0e7ff;color:#3730a3} #pq-st .st.done{background:#dcfce7;color:#166534} #pq-st .st.given-back{background:#fee2e2;color:#991b1b}
         #pq-st a{color:#4f46e5;text-decoration:none;font-weight:600} #pq-st .mut{color:#94a3b8} #pq-st .wrap{overflow:auto}
         #pq-st .err{color:#b91c1c;margin-top:8px}
         html.pq-dark #pq-st{background:#161a24;color:#e2e8f0} html.pq-dark #pq-st .k,html.pq-dark #pq-st .own{background:rgba(255,255,255,.05)}
         html.pq-dark #pq-st .tg{background:rgba(99,102,241,.14)} html.pq-dark #pq-st button,html.pq-dark #pq-st select,html.pq-dark #pq-st input{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.15)}
         html.pq-dark #pq-st td{border-color:rgba(255,255,255,.06)} html.pq-dark #pq-st th{border-color:rgba(255,255,255,.12)}`);
       function stChart(rows, m) {
-        const pts = rows.filter((r) => r.state === 'done' && r.active > 0);
+        const pts = rows.filter((r) => r.state === 'done' && !r.late && r.active > 0);
         if (pts.length < 2) return '';
         const W = 520, H = 190, P = 30, maxX = Math.max(...pts.map((r) => r.stops)) * 1.08, maxY = Math.max(...pts.map((r) => r.active), ...(m ? pts.map((r) => r.pred || 0) : [])) * 1.1;
         const x = (v) => P + (v / maxX) * (W - P - 8), y = (v) => H - 20 - (v / maxY) * (H - 30);
@@ -1922,7 +1922,7 @@
         let h = `<div class="top"><div><h2>📊 Batch study</h2><div class="sub">${status}${v.started ? ` · since ${new Date(v.started).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</div></div><span class="sp"></span><button data-a="re">↻</button><button data-a="x">✕</button></div>`;
         if (own) h += `<div class="own">${v.on ? `<button data-a="stop">Stop</button>` : `<span>Follow the next</span><input type="number" class="sw" min="5" max="200" value="${v.want || 50}"><span>batches in</span><select class="swh"><option value="">every warehouse</option>${whs.map((w) => `<option value="${escHtml(w.id)}">${escHtml(w.name)}</option>`).join('')}</select><button class="pri" data-a="start">${v.none ? 'Start' : 'Start over'}</button>${!v.none && (c.tracked || 0) < 200 ? `<button data-a="resume">Go on (+${v.want || 50})</button>` : ''}`}${!v.none ? '<span class="sp"></span><button data-a="clear">Delete study</button>' : ''}</div>`;
         if (stMsg) h += `<div class="err">${escHtml(stMsg)}</div>`;
-        if (v.none) { box.innerHTML = h + `<p class="mut" style="margin-top:14px">Nothing followed yet.${own ? ' Start it above: from then on every new batch that somebody gets (not started yet) is timed until everything is picked.' : ' Ahmad starts it.'}</p>`; return; }
+        if (v.none) { box.innerHTML = h + `<p class="mut" style="margin-top:14px">Nothing followed yet.${own ? ' Start it above: from then on every batch that somebody gets is timed until everything is picked.' : ' Ahmad starts it.'}</p>`; return; }
         h += `<div class="kp">
           <div class="k"><b>${ss(st.bind && st.bind.med)}</b><span>time to bind (letters + containers)${st.bind && st.bind.n ? ` · ${ss(st.bind.p25)}–${ss(st.bind.p75)}` : ''}</span></div>
           <div class="k"><b>${ss(st.toFirst)}</b><span>bound → first pick</span></div>
@@ -1940,7 +1940,7 @@
           h += `<h3>People</h3><div class="wrap"><table><tr><th>Picker</th><th class="n">Batches</th><th class="n">vs target</th><th class="n">Bind</th><th class="n">Per stop</th></tr>${v.people.map((p) => `<tr><td>${escHtml(p.name)}</td><td class="n">${p.n}</td><td class="n"><span class="pc ${pctCls(p.ratio)}">${p.ratio == null ? '–' : Math.round(p.ratio) + '%'}</span></td><td class="n">${ss(p.bind)}</td><td class="n">${p.perStop == null ? '–' : p.perStop + ' s'}</td></tr>`).join('')}</table></div><div class="mut" style="font-size:11px;margin-top:4px">vs target: 100% = normal, under 100% = faster than normal</div>`;
         }
         h += `<h3>Batches</h3><div class="wrap"><table><tr><th>Batch</th><th>Picker</th><th></th><th class="n">Picklists</th><th class="n">Stops</th><th class="n">Items</th><th class="n">Aisles</th><th class="n">Bind</th><th class="n">→ 1st pick</th><th class="n">Pick</th><th class="n">Pause</th><th class="n">Target</th><th class="n">Result</th></tr>
-          ${(v.rows || []).map((r) => { const p = r.ratio == null ? null : Math.round(r.ratio * 100); return `<tr><td><a href="${location.origin}/picklists/batches/${encodeURIComponent(r.id)}" target="_blank">${escHtml(r.nr)}</a>${r.whName && !v.wh ? ` <span class="mut">${escHtml(r.whName)}</span>` : ''}</td><td>${escHtml(r.name)}</td><td><span class="st ${r.state}">${r.state}${r.state === 'picking' && r.items ? ` ${Math.round((r.got / r.items) * 100)}%` : ''}</span></td>
+          ${(v.rows || []).map((r) => { const p = r.ratio == null ? null : Math.round(r.ratio * 100); return `<tr><td><a href="${location.origin}/picklists/batches/${encodeURIComponent(r.id)}" target="_blank">${escHtml(r.nr)}</a>${r.whName && !v.wh ? ` <span class="mut">${escHtml(r.whName)}</span>` : ''}</td><td>${escHtml(r.name)}</td><td><span class="st ${r.state.replace(/\s+/g, '-')}">${r.state}${r.late ? ' <i class="mut" title="was already being picked when the study first saw it · not in the target">late</i>' : ''}${r.state === 'picking' && r.items ? ` ${Math.round((r.got / r.items) * 100)}%` : ''}</span></td>
             <td class="n">${r.n}</td><td class="n">${r.stops}</td><td class="n">${r.items}</td><td class="n">${r.aisles}</td><td class="n">${r.preBound ? '<span class="mut" title="was bound already when it was given out">pre</span>' : ss(r.bind)}</td><td class="n">${ss(r.toFirst)}</td><td class="n">${ss(r.active)}</td><td class="n">${r.pause ? ss(r.pause) : ''}</td>
             <td class="n">${r.target ? `${ss(r.target.typical)}` : '–'}</td><td class="n">${p == null ? '' : `<span class="pc ${pctCls(p)}">${p}%</span>`}</td></tr>`; }).join('')}</table></div>`;
         box.innerHTML = h;
@@ -2029,6 +2029,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.13', d: '2 Dec 2026', n: ['📊 Batch study follows every batch someone gets (was skipping most of them)', '💤 Idle alert after 8 min and again every 8 min, counted live from the last pick'] },
     { v: '4.11', d: '2 Dec 2026', n: ['🧾 Batch log: who made a batch and who gave it back (shift leaders: Ctrl+Alt+B, or the little 🧾 next to the title on a batch page)', '🧮 BATCHES pill checks every minute'] },
     { v: '4.10', d: '2 Dec 2026', n: ['🔒 Trade PIN: you make one at your first trade, then it asks it when you send / accept a trade and when you say OK', '📝 Patch notes: this button, new versions pop up once', '♻️ Ahmad can reset every coin / skin / crate (a copy is kept)', '🧾 Every coin you get or spend is written down now'] },
     { v: '4.09', d: '2 Dec 2026', n: ['🌙 Admin + settings readable in dark mode'] },
@@ -8323,8 +8324,9 @@
     }
 
 
-    // ---------- idle alert (people with the picker dashboard): a picker didn't collect anything for 7 min ----------
-    const IDLE_MIN = 7, LS_IDLE = 'pqsuite_idle_seen_v1';
+    // ---------- idle alert (people with the picker dashboard): a picker didn't collect anything for 8 min, again every 8 min ----------
+    // idle is counted from their last pick (live.last) to now on this PC, not the minute the worker sent along
+    const IDLE_MIN = 8, LS_IDLE = 'pqsuite_idle_seen_v2';
     function idleCheck(list) {
       if (!can('pickStats') || C.idleAlert === false) return;
       list = picksIn(list || [], homeWh()); // 2 warehouses: only the pickers where you work (or your warehouse setting)
@@ -8332,14 +8334,18 @@
       let changed = false;
       for (const r of list || []) {
         const L = r.live;
-        if (!L || L.idleMin == null || L.idleMin < IDLE_MIN || L.idleMin >= 60 || !L.last) continue;
-        const key = `${r.id}:${L.last}`;
+        if (!L || !L.last) continue;
+        const min = Math.floor((Date.now() - L.last) / 60000);
+        if (min < IDLE_MIN || min >= 60) continue;
+        const key = `${r.id}:${L.last}:${Math.floor(min / IDLE_MIN)}`; // 8, 16, 24… min: one alert each
         if (seen[key]) continue;
         seen[key] = Date.now(); changed = true;
-        newsQ.push({ kind: 'idle', id: r.id, name: r.name, min: L.idleMin, batch: L.batch, at: Date.now() });
+        newsQ.push({ kind: 'idle', id: r.id, name: r.name, min, batch: L.batch, at: Date.now() });
       }
       if (changed) { for (const k of Object.keys(seen)) if (Date.now() - seen[k] > 4 * 3600000) delete seen[k]; lsSet(LS_IDLE, seen); showNews(); }
     }
+    // between two polls (30 s) the clock keeps going: check again every 15 s on what we have
+    setInterval(() => { try { if (data && data.picks && !document.hidden) idleCheck(data.picks); } catch (e) {} }, 15000);
 
     // ---------- live feed: everyone sees epic + legendary drops (turn off in 🪙 → ⚙) ----------
     const LS_FEED = 'pqsuite_feed_seen_v1';
@@ -8614,7 +8620,7 @@
     // ---------- ⚙ settings tab in the panel (per account, synced like Shift+8) ----------
     function setHtml() {
       const row = (k, t) => `<label class="iv-set"><span>${t}</span><input type="checkbox" data-set="${k}" ${C[k] !== false ? 'checked' : ''}></label>`;
-      return `<div class="iv-sets">${row('feed', 'Live drops')}${row('trades', 'Trade requests')}${row('widget', 'Rank card')}${can('chat') ? row('chatPop', 'Chat popups') : ''}${can('pickStats') ? row('idleAlert', 'Idle alert (7 min)') : ''}</div>`;
+      return `<div class="iv-sets">${row('feed', 'Live drops')}${row('trades', 'Trade requests')}${row('widget', 'Rank card')}${can('chat') ? row('chatPop', 'Chat popups') : ''}${can('pickStats') ? row('idleAlert', 'Idle alert (every 8 min)') : ''}</div>`;
     }
     function wireSet(ov) {
       ov.querySelectorAll('[data-set]').forEach((b) => (b.onchange = () => { C[b.dataset.set] = b.checked; saveCfg(CFG); }));

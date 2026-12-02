@@ -52,7 +52,10 @@ export function studyTick(S, open, details, { now, proxies = [], quick = false }
   for (const id of studyActive(S)) {
     const r = S.b[id];
     const d = det.get(id);
-    const left = !openIds.has(id); // not open anymore: the worker read it one last time (d) to see how it ended
+    // not in the open list anymore: the worker read it one last time (d) to see how it ended.
+    // still open + still someone on it (the list was just short / slow) = keep following, not gone
+    const stillOpen = d && d.status === 'open' && whoOf(d);
+    const left = !openIds.has(id) && !stillOpen;
     if (left && !d) { // that last look failed: try again next time, give up after 4 tries
       r.miss = (r.miss || 0) + 1;
       if (r.miss >= 4) { if (r.got >= r.total && r.total > 0) r.end = r.last; else r.gone = t(now); }
@@ -68,9 +71,14 @@ export function studyTick(S, open, details, { now, proxies = [], quick = false }
         if (!r.first) r.first = sec;
         if (!r.bound) r.bound = r.first;
         r.got = s.total || r.got; r.total = s.total || r.total; r.end = sec; r.last = sec;
+      } else if (d.status === 'open' && !whoOf(d)) { // given back (nobody on it): gone after 2 min, someone may take it again
+        r.unas = r.unas || sec;
+        if (sec - r.unas >= 120) { r.got = s.items; r.gone = sec; r.back = 1; }
       } else { r.got = s.items; r.gone = sec; } // removed / cancelled before it was picked
       continue;
     }
+    r.unas = null;
+    if (whoOf(d) && whoOf(d) !== r.who) { r.who2 = whoOf(d); } // handed to someone else
     r.last = sec;
     const sig = `${s.items}|${s.anyBound}|${s.allBound}`;
     if (sig !== r.sig) { r.sig = sig; r.chg = sec; } // last change: the 5 s looks stop for quiet batches
@@ -88,28 +96,35 @@ export function studyTick(S, open, details, { now, proxies = [], quick = false }
   }
 
   if (quick) return S;
-  // 2) new ones: assigned, nothing picked yet, while there is room
+  // 2) new ones: every batch someone gets after the study started (one warehouse). Batches that were already
+  // on someone when it started are left out (base), the rest all count, even if picking already began (late)
+  // (on someone at the start = only when it was just made and nothing picked yet, like before)
+  const base = !S.base && !S.order.length ? new Set(open.map((b) => String(b.idpicklist_batch))) : null;
+  S.base = 1;
   for (const b of open) {
     const id = String(b.idpicklist_batch);
     if (S.b[id] || S.skip[id]) continue;
     if (S.order.length >= S.want) break;
     const d = det.get(id);
+    if (base && base.has(id)) { // already on someone when the study started: only if just made and nothing picked yet
+      const made = ms((d && d.created_at) || b.created_at);
+      if (!d || look(d).items > 0 || (made && made < S.started - 2 * 60000)) { S.skip[id] = 1; continue; }
+    }
     if (!d) continue;
     const who = whoOf(b);
     if (!who || skipWho.has(who)) { S.skip[id] = 1; continue; }
     if (S.wh && String(b.idwarehouse) !== S.wh) { S.skip[id] = 1; continue; }
     const s = look(d);
-    if (s.items > 0) { S.skip[id] = 1; continue; } // already being picked: we missed the start
     if (!s.total) { S.skip[id] = 1; continue; } // nothing to pick in it
-    const made = ms(d.created_at || b.created_at);
-    if (made && made < S.started - 2 * 60000) { S.skip[id] = 1; continue; } // only batches made after the study started
-    const sec = t(now);
+    const sec = t(now), late = s.items > 0; // already picking when first seen: kept, but left out of the timing model
     S.b[id] = {
       id, nr: String(d.picklist_batchid || b.picklist_batchid || id), wh: String(b.idwarehouse || d.idwarehouse || ''), who,
       type: String(d.type || b.type || ''), created: ms(d.created_at || b.created_at) ? t(ms(d.created_at || b.created_at)) : null,
       seen: sec, preBound: s.allBound, bindStart: s.anyBound ? sec : null, bound: s.allBound ? sec : null, first: null, end: null, gone: null, last: sec,
-      n: s.n, total: s.total, got: 0, locs: Object.fromEntries(Object.entries(s.locs).map(([k, L]) => [k, [L.need, null, L.skus]])),
+      n: s.n, total: s.total, got: s.items, late: late ? 1 : 0,
+      locs: Object.fromEntries(Object.entries(s.locs).map(([k, L]) => [k, [L.need, late && L.need > 0 && L.got >= L.need ? sec : null, L.skus]])),
     };
+    if (late) { S.b[id].first = sec; S.b[id].bound = S.b[id].bound || sec; if (s.items >= s.total) S.b[id].end = sec; }
     S.order.push(id);
   }
   // forget skip marks of batches that are no longer open
@@ -137,9 +152,9 @@ function rowOf(r) {
   const active = pick != null ? Math.max(0, pick - pause) : null;
   return {
     id: r.id, nr: r.nr, wh: r.wh, who: r.who, type: r.type, n: r.n, items, stops, skus, aisles,
-    state: r.end ? 'done' : r.gone ? 'gone' : r.first ? 'picking' : r.bound ? 'bound' : 'waiting',
+    state: r.end ? 'done' : r.gone ? (r.back ? 'given back' : 'gone') : r.first ? 'picking' : r.bound ? 'bound' : 'waiting', late: !!r.late, who2: r.who2 || null,
     seen: r.seen, preBound: !!r.preBound,
-    bind: r.bound != null && !r.preBound ? r.bound - r.seen : r.preBound ? 0 : null,
+    bind: r.late ? null : r.bound != null && !r.preBound ? r.bound - r.seen : r.preBound ? 0 : null,
     toFirst: r.first && r.bound ? r.first - r.bound : null,
     pick, pause, active, total: r.end ? r.end - r.seen : null,
     got: r.got, gaps,
@@ -174,7 +189,7 @@ function solve3(A, v) {
 export function studyView(S, names = {}, whNames = {}) {
   if (!S) return { on: false, none: true };
   const rows = S.order.map((id) => rowOf(S.b[id]));
-  const done = rows.filter((r) => r.state === 'done' && r.active > 0 && r.stops > 0);
+  const done = rows.filter((r) => r.state === 'done' && !r.late && r.active > 0 && r.stops > 0);
   const model = done.length ? fit(done) : null;
   const pred = (r) => (model ? model.a + model.b * r.stops + model.c * r.items : null);
   done.forEach((r) => { r.pred = pred(r); r.ratio = r.pred ? r.active / r.pred : null; });
@@ -194,7 +209,7 @@ export function studyView(S, names = {}, whNames = {}) {
   rows.forEach((r) => { delete r.gaps; });
   return {
     on: !!S.on, want: S.want, wh: S.wh, whName: S.wh ? whNames[S.wh] || '' : '', started: S.started, ended: S.ended,
-    counts: { tracked: rows.length, done: rows.filter((r) => r.state === 'done').length, picking: rows.filter((r) => r.state === 'picking').length, waiting: rows.filter((r) => r.state === 'waiting' || r.state === 'bound').length, gone: rows.filter((r) => r.state === 'gone').length },
+    counts: { tracked: rows.length, done: rows.filter((r) => r.state === 'done').length, picking: rows.filter((r) => r.state === 'picking').length, waiting: rows.filter((r) => r.state === 'waiting' || r.state === 'bound').length, gone: rows.filter((r) => r.state === 'gone' || r.state === 'given back').length, late: rows.filter((r) => r.late).length },
     model: model && { a: r1(model.a), b: r1(model.b), c: r1(model.c), kind: model.kind, good: r1(good), typical: r1(typical) },
     stats: {
       bind: { med: med(binds), p25: q(binds, 0.25), p75: q(binds, 0.75), n: binds.length },

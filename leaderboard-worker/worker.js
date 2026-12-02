@@ -67,11 +67,18 @@ async function closedRows(env, min, from = null) {
   const main = await warehouse(env);
   return { whs: ws.filter(Boolean), main: main ? main.id : '', wh: main ? main.name : '', rows };
 }
-// open / completed batches of every warehouse (the first page of each = the newest 100), each tagged with its warehouse
+// open (all pages) / completed (newest 100) batches of every warehouse, each tagged with its warehouse
 async function batchList(env, status) {
   const out = [];
   for (const w of await warehouses(env)) {
-    const list = (await picqer(env, `/picklists/batches?status=${status}${w ? `&idwarehouse=${w.id}` : ''}`)) || [];
+    // open: every page (a pile of old / troll batches pushed new ones off page 1 → the study and idle missed them)
+    // completed: the newest page is enough
+    const list = [];
+    for (let off = 0; off < (status === 'open' ? 1500 : 100); off += 100) {
+      const page = (await picqer(env, `/picklists/batches?status=${status}${w ? `&idwarehouse=${w.id}` : ''}${off ? `&offset=${off}` : ''}`)) || [];
+      list.push(...page);
+      if (page.length < 100) break;
+    }
     out.push(...list.filter((b) => !w || String(b.idwarehouse) === String(w.id)).map((b) => ({ ...b, wh: w ? w.id : String(b.idwarehouse || '') })));
   }
   return out;
@@ -338,16 +345,16 @@ export class Game extends DurableObject {
     const rawOpen = await batchList(env, 'open');
     await this.btTrack(rawOpen, now).catch((e) => console.log('btrack', e.message));
     const open = rawOpen.filter((b) => b.status === 'open' && b.assigned_to);
-    const due = liveDue(await this.ctx.storage.get('live'), open, now, 40);
+    const due = liveDue(await this.ctx.storage.get('live'), open, now, 60);
     // batch study: the followed batches are read every cycle (15 s), also when they are quiet
     const S = await this.studyLoad(false);
     const want = new Set(studyActive(S));
     if (S && S.on && S.order.length < S.want) open.forEach((b) => { if (!S.b[String(b.idpicklist_batch)] && !S.skip[String(b.idpicklist_batch)]) want.add(String(b.idpicklist_batch)); });
     const dueIds = new Set(due.map((b) => String(b.idpicklist_batch)));
-    open.forEach((b) => { if (want.has(String(b.idpicklist_batch)) && !dueIds.has(String(b.idpicklist_batch)) && due.length < 60) due.push(b); });
+    open.forEach((b) => { if (want.has(String(b.idpicklist_batch)) && !dueIds.has(String(b.idpicklist_batch)) && due.length < 90) due.push(b); });
     // followed batches that left the open list: read them one last time to see how they ended (done or removed)
     const openSet = new Set(open.map((b) => String(b.idpicklist_batch)));
-    for (const id of studyActive(S)) if (!openSet.has(id) && due.length < 70) due.push({ idpicklist_batch: id });
+    for (const id of studyActive(S)) if (!openSet.has(id) && due.length < 100) due.push({ idpicklist_batch: id });
     const details = [];
     // 6 at a time: one batch with all its products takes Picqer a few seconds
     for (let i = 0; i < due.length; i += 6) {

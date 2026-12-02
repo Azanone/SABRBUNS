@@ -805,10 +805,12 @@ export function liveDue(L, open, now, max = 40) {
   const score = (b) => {
     const s = L.b[String(b.idpicklist_batch)];
     if (!s) return 0;
-    if (now - (s.changed || 0) < 30 * 60000) return now - (s.checked || 0) >= 25000 ? 1 : 9; // busy: every 30 s (was every 15 s)
-    return now - s.checked >= 5 * 60000 ? 2 : 9;
+    // busy (picked in the last 30 min): every cycle (15 s) · quiet: every minute (was 5 min → idle alerts came minutes late)
+    if (now - (s.changed || 0) < 30 * 60000) return now - (s.checked || 0) >= 12000 ? 1 : 9;
+    return now - (s.checked || 0) >= 55000 ? 2 : 9;
   };
-  return open.map((b) => [score(b), b]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]).slice(0, max).map(([, b]) => b);
+  const ck = (b) => (L.b[String(b.idpicklist_batch)] || {}).checked || 0;
+  return open.map((b) => [score(b), b]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0] || ck(a[1]) - ck(b[1])).slice(0, max).map(([, b]) => b);
 }
 export function liveTick(L, open, details, { now, proxies = [] }) {
   L = L || newLive();
