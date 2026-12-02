@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.07
+// @version      4.08
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -76,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.07';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.08';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -8714,6 +8714,7 @@
       return j;
     }
     const admItems = () => Object.keys(ITEM_ICON);
+    const RANK_OF = (id) => ({ '#e4ae39': 5, '#eb4b4b': 4, '#d32ce6': 3, '#8847ff': 2, '#4b69ff': 1 })[RARITY[id]] || 0;
     function showAdmin() {
       try { showAdminInner(); } catch (e) {
         diag('crash', `admin panel: ${e && e.message}`);
@@ -8753,10 +8754,43 @@
           <div class="ad-r"><label>To</label><select id="ad-ato">${toOpts}</select><span class="ad-mut">for</span><select id="ad-ah">${hOpt}</select><button class="buy" data-adann>Send</button><small class="ad-cnt">${adm.annText.length}/500</small></div>
           <div class="ad-anns">${list}</div></div>`;
       }
-      const right = !adm.who ? '<div class="iv-empty">pick someone</div>' : !p ? '<div class="iv-empty">…</div>' : `
-        <div class="ad-who"><b>${escHtml(who ? who.name : '#' + adm.who)}</b><span>🪙 ${int(p.balance)}</span></div>
-        <div class="ad-tags"><span>pass ${p.pass && p.pass.owned ? '✓' : '–'} · lv ${p.pass ? p.pass.lv : 0}</span><span>${(p.inv || []).length} in inventory</span><span>${(p.owned || []).length} skins</span>
-          ${p.effects && p.effects.frozenUntil > Date.now() ? '<span class="bad">frozen</span>' : ''}${p.effects && p.effects.boostUntil > Date.now() ? `<span class="good">boost ${leftTxt(p.effects.boostUntil)}</span>` : ''}</div>
+      // per person: what they have (skins + inventory, take with ✕ / −1), then give / take
+      const skinCard = (id) => {
+        const wear = p.mySkin === id || p.color === id, col = RARITY[id] || '#94a3b8';
+        return `<div class="ad-sk${wear ? ' wear' : ''}" style="--r:${col}" title="${escHtml(nameOfSkin(id))}${wear ? ' · wearing' : ''}"><div class="sw" style="background:${swOf(id)}"></div><b>${escHtml(nameOfSkin(id))}</b>${wear ? '<i>wearing</i>' : ''}<button class="x" data-adtake="skin:${escHtml(id)}" title="take this skin">✕</button></div>`;
+      };
+      const invStacks = () => {
+        const m = new Map();
+        for (const x of p.inv || []) { const k = x.kind === 'crate' ? 'crate:' + x.tier : 'item:' + x.item; m.set(k, (m.get(k) || 0) + 1); }
+        return [...m.entries()].map(([k, n]) => {
+          const [kind, v] = k.split(':'), crate = kind === 'crate';
+          const col = crate ? TIER_COL[v] || '#94a3b8' : ITEM_COL[v] || '#94a3b8';
+          return `<div class="ad-iv" style="--r:${col}"><span class="ic">${crate ? TIER_ICON[v] || '📦' : ITEM_ICON[v] || '❔'}</span><b>${escHtml(crate ? tierName(v) : itemDef(v).name)}</b>${n > 1 ? `<i>×${n}</i>` : ''}<button class="x" data-adtake="${kind}:${escHtml(v)}" title="take 1">−1</button></div>`;
+        }).join('');
+      };
+      const owned = ((p && p.owned) || []).slice().sort((x, y) => (RANK_OF(y) - RANK_OF(x)) || nameOfSkin(x).localeCompare(nameOfSkin(y)));
+      // who has which skin: pick one (or search) → the people, who wears it first
+      function ownBox() {
+        if (!adm.owners) return '<div class="ad-ann"><div class="iv-empty">…</div></div>';
+        const all = ((prof && prof.skins) || []).slice().sort((x, y) => (RANK_OF(y.id) - RANK_OF(x.id)) || x.name.localeCompare(y.name));
+        const q = low(adm.ownQ || '');
+        const ownersOf = (id) => (adm.owners[id] || []).filter(([u]) => u !== ME_ID);
+        const rows = all.filter((x) => (!q || low(x.name).includes(q)) && (adm.ownAll || q || ownersOf(x.id).length)).sort((a, b) => ownersOf(b.id).length - ownersOf(a.id).length || (RANK_OF(b.id) - RANK_OF(a.id)));
+        const list = rows.map((x) => {
+          const o = ownersOf(x.id).sort((a, b) => b[1] - a[1] || nameOf(a[0]).localeCompare(nameOf(b[0])));
+          return `<div class="ad-own${o.length ? '' : ' none'}" style="--r:${RARITY[x.id] || '#94a3b8'}"><div class="sw" style="background:${swOf(x.id)}"></div><b>${escHtml(x.name)}</b><small>${o.length}</small><div class="ppl">${o.length ? o.map(([id, w]) => `<button data-adw="${escHtml(id)}" class="${w ? 'w' : ''}" title="${w ? 'wearing it' : 'owns it'}">${escHtml(nameOf(id))}${w ? ' ●' : ''}</button>`).join('') : '<span class="ad-mut">nobody (besides you)</span>'}</div></div>`;
+        }).join('');
+        return `<div class="ad-ann ad-owners"><div class="ad-r"><label>Skin</label><input id="ad-oq" placeholder="search a skin…" value="${escHtml(adm.ownQ || '')}" style="flex:1"><label class="ad-mut" style="display:flex;align-items:center;gap:4px;white-space:nowrap"><input type="checkbox" id="ad-oall" ${adm.ownAll ? 'checked' : ''}>also skins nobody has</label></div><div class="ad-r"><label></label><span class="ad-mut">most owners first · ● = wearing it · click a name to open them · you own every skin so you are left out</span></div><div class="ad-ownl">${list || '<div class="iv-empty">nobody owns a skin yet</div>'}</div></div>`;
+      }
+      const right = !adm.who ? '<div class="iv-empty">pick someone on the left</div>' : !p ? '<div class="iv-empty">…</div>' : `
+        <div class="ad-card">
+          <div class="ad-who"><b>${escHtml(who ? who.name : '#' + adm.who)}</b><span>🪙 ${int(p.balance)}</span></div>
+          <div class="ad-tags"><span>pass ${p.pass && p.pass.owned ? '✓' : '–'} · lv ${p.pass ? p.pass.lv : 0}</span><span>${(p.inv || []).length} in inventory</span><span>${owned.length} skins</span>${p.mySkin ? `<span>wearing ${escHtml(nameOfSkin(p.mySkin))}</span>` : ''}${p.noSkins ? '<span class="bad">skins off</span>' : ''}
+            ${p.effects && p.effects.frozenUntil > Date.now() ? '<span class="bad">frozen</span>' : ''}${p.effects && p.effects.boostUntil > Date.now() ? `<span class="good">boost ${leftTxt(p.effects.boostUntil)}</span>` : ''}${p.effects && p.effects.shieldUntil > Date.now() ? '<span class="good">shield</span>' : ''}</div>
+        </div>
+        <div class="ad-sec"><h4>Skins <small>${owned.length}</small></h4>${owned.length ? `<div class="ad-skg">${owned.map(skinCard).join('')}</div>` : '<div class="iv-empty">no skins</div>'}</div>
+        <div class="ad-sec"><h4>Inventory <small>${(p.inv || []).length}</small></h4>${(p.inv || []).length ? `<div class="ad-ivg">${invStacks()}</div>` : '<div class="iv-empty">empty</div>'}</div>
+        <div class="ad-sec"><h4>Give / take</h4>
         <div class="ad-rows">
           <div class="ad-r"><label>Coins</label><input type="number" id="ad-coins" value="1000" min="1"><button class="buy" data-ad="coins">Give</button><button data-ad="coins-">Take</button></div>
           <div class="ad-r"><label>Crate</label><select id="ad-tier">${opt(tiers)}</select><input type="number" id="ad-cn" value="1" min="1"><button class="buy" data-ad="crate">Give</button><button data-ad="uncrate">Take</button></div>
@@ -8766,10 +8800,10 @@
           <div class="ad-r"><label>Skins</label>${p.noSkins ? '<button class="buy" data-ad="noskins-on">Turn skins on</button><span style="font-size:11.5px;color:#dc2626;margin-left:6px">off for this person</span>' : '<button data-ad="noskins-off">Turn skins off</button><span style="font-size:11.5px;color:#64748b;margin-left:6px">on</span>'}</div>
           <div class="ad-r"><label>Effects</label><button data-ad="clear">Unfreeze</button><input type="number" id="ad-bm" value="30"><button data-ad="boost">Boost min</button></div>
           <div class="ad-r"><label>Message</label><button data-ad-msg>📩 Send them a message</button></div>
-        </div>`;
+        </div></div>`;
       const fl = adm.flags || {};
       const flagSw = (k, t) => `<label class="ad-flag"><input type="checkbox" data-adf="${k}" ${fl[k] === false ? '' : 'checked'} ${adm.flags ? '' : 'disabled'}>${t}</label>`;
-      ov.innerHTML = `<div class="lb-panel sh-panel ad-panel"><div class="sh-top"><h2>Admin</h2><div class="ad-flags"><span>everyone</span>${flagSw('cardColor', 'Product colors')}${flagSw('skins', 'Skins')}</div><span class="cb-auto-sp" style="flex:1"></span><button class="lb-gear" data-ad-ev title="Event: x coins / x drops / x pass XP for everyone">🎉</button><button class="lb-gear" data-ad-ann title="Announcement: a text for everyone or one person">📢</button><button class="lb-gear" data-ad-hook title="Discord: logs + end of shift report">🔔</button><button class="lb-gear" data-ad-log title="last 50 actions">📜</button><button class="sh-x" data-adx>✕</button></div>
+      ov.innerHTML = `<div class="lb-panel sh-panel ad-panel"><div class="sh-top"><h2>Admin</h2><div class="ad-flags"><span>everyone</span>${flagSw('cardColor', 'Product colors')}${flagSw('skins', 'Skins')}</div><span class="cb-auto-sp" style="flex:1"></span><button class="lb-gear" data-ad-ev title="Event: x coins / x drops / x pass XP for everyone">🎉</button><button class="lb-gear" data-ad-own title="Who has which skin">🎨</button><button class="lb-gear" data-ad-ann title="Announcement: a text for everyone or one person">📢</button><button class="lb-gear" data-ad-hook title="Discord: logs + end of shift report">🔔</button><button class="lb-gear" data-ad-log title="last 50 actions">📜</button><button class="sh-x" data-adx>✕</button></div>
         ${adm.needKey ? `<div class="ad-goal"><label>Admin key</label><input type="password" id="ad-key" placeholder="ADMIN_KEY from Cloudflare" style="width:260px" autocomplete="off"><button class="buy" data-adkey>Save on this PC</button></div>` : ''}
         ${adm.note ? `<div class="sh-note">${escHtml(adm.note)}</div>` : ''}
         <div class="ad-goal"><label>Shift goal</label><span>start</span><input type="time" id="ad-gf" value="${(adm.goal && adm.goal.from) || '18:00'}"><input type="number" id="ad-gs" min="0" placeholder="auto" title="open picklists at the start time (empty = counted by itself)" value="${adm.goal && adm.goal.start ? adm.goal.start : ''}"><span>→</span><input type="number" id="ad-gt" min="1" placeholder="goal" value="${adm.goal ? adm.goal.target : ''}" title="max open picklists at the end time"><span>at</span><input type="time" id="ad-gz" value="${(adm.goal && adm.goal.to) || '23:00'}"><button class="buy" data-adg="save">Set</button>${adm.goal ? '<button data-adg="off">Off</button>' : '<small>no goal = no bar</small>'}</div>
@@ -8787,6 +8821,7 @@
           <div class="ad-r"><label>Admin</label><input id="ad-hadm" placeholder="Discord webhook URL for Shift+9 actions (empty = Logs)" value="${escHtml((adm.hooks || {}).admin || '')}"><button data-adh="test-admin">Test</button></div>
           <div class="ad-r"><label>Game</label><input id="ad-hgame" placeholder="Discord webhook URL for every trade + skin crate spin (empty = Admin, else Logs)" value="${escHtml((adm.hooks || {}).game || '')}"><button data-adh="test-game">Test</button></div>
           <div class="ad-r"><label></label><button class="buy" data-adh="save">Save</button></div></div>` : ''}
+        ${adm.ownOpen ? ownBox() : ''}
         ${adm.annOpen ? annBox() : ''}
         ${adm.log ? `<div class="ad-log">${adm.log.map((x) => `<div><span>${new Date(x.at).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>${escHtml(x.what.replace(/→ (\d+)$/, (m, id) => '→ ' + ((ppl.find((y) => y.id === id) || {}).name || '#' + id)))}${x.id && x.id !== '32247' && !/^admin/.test(x.what) ? ` · ${escHtml((ppl.find((y) => y.id === String(x.id)) || {}).name || '#' + x.id)}` : ''}</div>`).join('') || '–'}</div>` : ''}
         <div class="ad-body"><div class="ad-left"><input class="iv-q ad-q" placeholder="Search…" value="${escHtml(adm.q)}"><div class="iv-ppl">${ppl.map((r) => `<button data-adw="${escHtml(r.id)}" data-n="${escHtml(low(r.name))}" class="${ql && !low(r.name).includes(ql) ? 'hide' : ''}${r.id === adm.who ? ' on' : ''}">${escHtml(r.name)}<small>${int(r.balance)}</small></button>`).join('') || '<div class="iv-empty">…</div>'}</div></div>
@@ -8832,6 +8867,24 @@
       }));
       ov.querySelector('[data-ad-log]').onclick = async () => { if (adm.log) { adm.log = null; return showAdmin(); } const j = await adminPost('log', ''); adm.log = j.log || []; adm.note = j.err || ''; showAdmin(); };
       // events
+      ov.querySelector('[data-ad-own]').onclick = async () => {
+        adm.ownOpen = !adm.ownOpen; showAdmin();
+        if (adm.ownOpen) { const j = await adminPost('owners', '').catch((e) => ({ err: e.message })); adm.owners = j.owners || {}; if (j.err) adm.note = j.err; showAdmin(); }
+      };
+      ov.querySelector('#ad-oall')?.addEventListener('change', (e) => { adm.ownAll = e.target.checked; showAdmin(); });
+      ov.querySelector('#ad-oq')?.addEventListener('input', (e) => { adm.ownQ = e.target.value; const pos = e.target.selectionStart; showAdmin(); const i = document.getElementById('ad-oq'); if (i) { i.focus(); i.setSelectionRange(pos, pos); } });
+      ov.querySelectorAll('[data-adtake]').forEach((b) => (b.onclick = async () => {
+        const [kind, what] = b.dataset.adtake.split(':');
+        if (kind === 'skin' && !(b.dataset.sure && Date.now() - +b.dataset.sure < 3000)) { b.dataset.sure = Date.now(); b.textContent = 'sure?'; b.classList.add('sure'); return; } // skins: click twice
+        b.disabled = true;
+        const op = kind === 'skin' ? 'unskin' : kind === 'crate' ? 'uncrate' : 'unitem';
+        const j = await adminPost(op, adm.who, { what, n: 1 }).catch((e) => ({ err: e.message }));
+        if (j.profile) adm.p = j.profile;
+        if (adm.who === ME_ID && j.profile) setProf(j.profile);
+        if (adm.owners && kind === 'skin') adm.owners[what] = (adm.owners[what] || []).filter(([id]) => id !== adm.who);
+        adm.note = j.err || `took ${kind === 'skin' ? nameOfSkin(what) : kind === 'crate' ? tierName(what) + ' crate' : itemDef(what).name} from ${nameOf(adm.who)}`;
+        showAdmin();
+      }));
       ov.querySelector('[data-ad-ev]').onclick = async () => { adm.evOpen = !adm.evOpen; showAdmin(); if (adm.evOpen) { const j = await adminPost('event', '').catch((e) => ({ err: e.message })); adm.ev = j.event || null; if (j.err) adm.note = j.err; showAdmin(); } };
       ov.querySelectorAll('[data-adq]').forEach((b) => (b.onclick = () => { const [x, l, p] = b.dataset.adq.split(','); ov.querySelector('#ad-ex').value = x; ov.querySelector('#ad-el').value = l; ov.querySelector('#ad-ep').value = p; ov.querySelector('#ad-en').value = b.textContent.replace(/ \(.*/, ''); }));
       ov.querySelectorAll('[data-adev]').forEach((b) => (b.onclick = async () => {
@@ -8931,6 +8984,23 @@
       .ad-tags span{padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--soft);font:600 11.5px system-ui,sans-serif;color:var(--mut)}
       .ad-tags .bad{color:#e11d48} .ad-tags .good{color:#059669}
       .ad-rows{display:flex;flex-direction:column;gap:8px}
+      .ad-card{background:#f8fafc;border-radius:10px;padding:10px 12px;margin-bottom:10px}
+      .ad-sec{margin:0 0 12px} .ad-sec h4{margin:0 0 6px;font:800 11.5px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#64748b} .ad-sec h4 small{font-weight:600;margin-left:4px;color:#94a3b8}
+      .ad-skg{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;max-height:260px;overflow:auto;padding:2px}
+      .ad-sk{position:relative;border:1px solid #e2e8f0;border-left:3px solid var(--r);border-radius:8px;padding:5px 6px 6px;background:#fff;font-size:11.5px;display:flex;flex-direction:column;gap:3px}
+      .ad-sk .sw{height:26px;border-radius:5px;border:1px solid rgba(0,0,0,.08)} .ad-sk b{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .ad-sk i{font-style:normal;font-size:10px;color:#16a34a;font-weight:700} .ad-sk.wear{box-shadow:0 0 0 2px #22c55e55}
+      .ad-sk .x,.ad-iv .x{position:absolute;top:3px;right:3px;border:0;border-radius:5px;background:rgba(15,23,42,.65);color:#fff;font:700 10px system-ui,sans-serif;padding:2px 5px;cursor:pointer;opacity:0;transition:opacity .12s}
+      .ad-sk:hover .x,.ad-iv:hover .x,.ad-sk .x.sure{opacity:1} .ad-sk .x.sure{background:#dc2626}
+      .ad-ivg{display:flex;flex-wrap:wrap;gap:6px}
+      .ad-iv{position:relative;display:flex;align-items:center;gap:6px;border:1px solid #e2e8f0;border-left:3px solid var(--r);border-radius:8px;padding:5px 34px 5px 7px;background:#fff;font-size:12px}
+      .ad-iv .ic{font-size:16px} .ad-iv i{font-style:normal;font-weight:800;color:var(--r)} .ad-iv .x{opacity:1;top:50%;transform:translateY(-50%)}
+      .ad-owners .ad-ownl{max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-top:6px}
+      .ad-own{display:grid;grid-template-columns:44px 150px 30px 1fr;align-items:center;gap:8px;padding:4px 6px;border-left:3px solid var(--r);border-radius:6px;background:#fff;font-size:12px}
+      .ad-own.none{opacity:.5} .ad-own .sw{height:20px;border-radius:4px} .ad-own small{color:#64748b;font-weight:700;text-align:right}
+      .ad-own .ppl{display:flex;flex-wrap:wrap;gap:4px} .ad-own .ppl button{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer} .ad-own .ppl button.w{border-color:#22c55e;color:#15803d;font-weight:700}
+      html.pq-dark .ad-card,html.pq-dark .ad-sk,html.pq-dark .ad-iv,html.pq-dark .ad-own{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1)}
+      html.pq-dark .ad-own .ppl button{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12);color:inherit}
       .ad-r{display:flex;align-items:center;gap:8px}
       .ad-r label{width:62px;color:var(--mut);font:600 12px system-ui,sans-serif}
       .ad-r input,.ad-r select{padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:600 12.5px system-ui,sans-serif;min-width:0}

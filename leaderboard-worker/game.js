@@ -922,6 +922,14 @@ export function adminOp(st, op, target, b, now, today, rnd = Math.random) {
   ensure(st);
   target = String(target || '');
   if (op === 'log') return { ok: true, log: (st.log || []).slice(-50).reverse() };
+  // who owns which skin (+ who wears it, + colors): { skin: [[id, wearing]] }
+  if (op === 'owners') {
+    const out = {};
+    for (const [id, a] of Object.entries(st.acct)) {
+      for (const s of a.owned || []) (out[s] = out[s] || []).push([id, a.skin === s || a.color === s ? 1 : 0]);
+    }
+    return { ok: true, owners: out };
+  }
   // shift goal: picklists for the day + shift times. target 0 = no goal (no bar anywhere)
   if (op === 'goal') {
     if (b.goal) {
