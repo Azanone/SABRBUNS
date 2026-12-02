@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.08
+// @version      4.09
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -76,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.08';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.09';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -8984,21 +8984,21 @@
       .ad-tags span{padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--soft);font:600 11.5px system-ui,sans-serif;color:var(--mut)}
       .ad-tags .bad{color:#e11d48} .ad-tags .good{color:#059669}
       .ad-rows{display:flex;flex-direction:column;gap:8px}
-      .ad-card{background:#f8fafc;border-radius:10px;padding:10px 12px;margin-bottom:10px}
-      .ad-sec{margin:0 0 12px} .ad-sec h4{margin:0 0 6px;font:800 11.5px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#64748b} .ad-sec h4 small{font-weight:600;margin-left:4px;color:#94a3b8}
+      .ad-card{background:var(--soft);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+      .ad-sec{margin:0 0 12px} .ad-sec h4{margin:0 0 6px;font:800 11.5px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)} .ad-sec h4 small{font-weight:600;margin-left:4px;color:var(--mut);opacity:.75}
       .ad-skg{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;max-height:260px;overflow:auto;padding:2px}
-      .ad-sk{position:relative;border:1px solid #e2e8f0;border-left:3px solid var(--r);border-radius:8px;padding:5px 6px 6px;background:#fff;font-size:11.5px;display:flex;flex-direction:column;gap:3px}
+      .ad-sk{position:relative;color:var(--fg);border:1px solid var(--line);border-left:3px solid var(--r);border-radius:8px;padding:5px 6px 6px;background:var(--bg);font-size:11.5px;display:flex;flex-direction:column;gap:3px}
       .ad-sk .sw{height:26px;border-radius:5px;border:1px solid rgba(0,0,0,.08)} .ad-sk b{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       .ad-sk i{font-style:normal;font-size:10px;color:#16a34a;font-weight:700} .ad-sk.wear{box-shadow:0 0 0 2px #22c55e55}
       .ad-sk .x,.ad-iv .x{position:absolute;top:3px;right:3px;border:0;border-radius:5px;background:rgba(15,23,42,.65);color:#fff;font:700 10px system-ui,sans-serif;padding:2px 5px;cursor:pointer;opacity:0;transition:opacity .12s}
       .ad-sk:hover .x,.ad-iv:hover .x,.ad-sk .x.sure{opacity:1} .ad-sk .x.sure{background:#dc2626}
       .ad-ivg{display:flex;flex-wrap:wrap;gap:6px}
-      .ad-iv{position:relative;display:flex;align-items:center;gap:6px;border:1px solid #e2e8f0;border-left:3px solid var(--r);border-radius:8px;padding:5px 34px 5px 7px;background:#fff;font-size:12px}
+      .ad-iv{position:relative;display:flex;align-items:center;gap:6px;color:var(--fg);border:1px solid var(--line);border-left:3px solid var(--r);border-radius:8px;padding:5px 34px 5px 7px;background:var(--bg);font-size:12px}
       .ad-iv .ic{font-size:16px} .ad-iv i{font-style:normal;font-weight:800;color:var(--r)} .ad-iv .x{opacity:1;top:50%;transform:translateY(-50%)}
       .ad-owners .ad-ownl{max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:4px;margin-top:6px}
-      .ad-own{display:grid;grid-template-columns:44px 150px 30px 1fr;align-items:center;gap:8px;padding:4px 6px;border-left:3px solid var(--r);border-radius:6px;background:#fff;font-size:12px}
-      .ad-own.none{opacity:.5} .ad-own .sw{height:20px;border-radius:4px} .ad-own small{color:#64748b;font-weight:700;text-align:right}
-      .ad-own .ppl{display:flex;flex-wrap:wrap;gap:4px} .ad-own .ppl button{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer} .ad-own .ppl button.w{border-color:#22c55e;color:#15803d;font-weight:700}
+      .ad-own{display:grid;grid-template-columns:44px 150px 30px 1fr;align-items:center;gap:8px;padding:4px 6px;border-left:3px solid var(--r);border-radius:6px;background:var(--soft);color:var(--fg);font-size:12px}
+      .ad-own.none{opacity:.5} .ad-own .sw{height:20px;border-radius:4px} .ad-own small{color:var(--mut);font-weight:700;text-align:right}
+      .ad-own .ppl{display:flex;flex-wrap:wrap;gap:4px} .ad-own .ppl button{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer} .ad-own .ppl button.w{border-color:#22c55e;color:#22c55e;font-weight:700}
       html.pq-dark .ad-card,html.pq-dark .ad-sk,html.pq-dark .ad-iv,html.pq-dark .ad-own{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1)}
       html.pq-dark .ad-own .ppl button{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12);color:inherit}
       .ad-r{display:flex;align-items:center;gap:8px}
@@ -9328,6 +9328,7 @@
       html.pq-dark #pqs-card :is(label,td,th,p,li,b,h4,.t,.n,.pqs-tname,.pqs-who b,.pqs-f label,.hd > div > b){color:var(--pt)}
       html.pq-dark #pqs-card :is(small,.pqs-who,.pqs-tab,.pqs-top .h,.pqs-top .car,.pqs-sec,.pqs-sec h4,.pqs-all,.pqs-empty,.pqs-src,.ft span,.hd small){color:var(--pm)}
       html.pq-dark #pqs-card .pqs-tab.on{color:var(--pt);border-color:var(--pt)}
+      html.pq-dark #pqs-card :not(h4){text-transform:none}
       html.pq-dark #pqs-card :is(.hd,.pqs-tabs,.pqs-mod,.ft,.pqs-grid th,.pqs-grid td,.pqs-person,.pqs-crow,.pqs-people,.pqs-clist,.pqs-gridwrap,.pqs-gh){border-color:var(--pl)}
       html.pq-dark #pqs-card :is(.ft,.pqs-note,.pqs-grid th,.pqs-gh){background:var(--ps);color:var(--pt)}
       html.pq-dark #pqs-card :is(input[type=text],input[type=number],input:not([type]),select,textarea,input[type=color],.pqs-b:not(.p)){background:var(--ps);border-color:var(--pl);color:var(--pt)}
