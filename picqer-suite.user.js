@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.13
+// @version      4.14
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -307,7 +307,7 @@
       { k: 'hotkey', label: 'Hotkey', type: 'text', def: 'z' },
       { k: 'showHint', label: 'Show "press Z" hint', type: 'bool', def: true },
     ]},
-    { id: 'dayson', title: 'DAYSON open picklists', hint: 'button on batch page', fields: [
+    { id: 'dayson', title: 'DAYSON open picklists', hint: 'button on the batches list', fields: [
       { k: 'assignTo', label: 'Assign to user id', type: 'num', def: 29011 },
       { k: 'skipIfAlready', label: 'Skip if already assigned', type: 'bool', def: true },
       { k: 'concurrency', label: 'Parallel lookups', type: 'num', def: 5 },
@@ -720,7 +720,7 @@
     banner: 'Shows a shipment error at the top of the picklist, and hides comments you don\'t need while packing.',
     batchOpt: 'On the batches page: tags per batch (UNBOUND, DAYSON, picked) and colored borders, so you see at a glance what is going on.',
     zap: 'Z on a picklist: it goes to the ZAP person and gets printed. Ctrl+Alt+Z = overview of everything that got zapped.',
-    dayson: 'Button on a batch page: gives every open picklist of that batch to DAYSON.',
+    dayson: 'Batches list: DAYSON alle blauwe = every blue batch (few open picklists left) gives its open picklists to DAYSON, after a confirm. Batch page: Picklijsten vrijmaken (work in progress) + green picked tags.',
     zaplog: 'The shared log behind ZAP and DAYSON. Proxy ids are accounts that never count as a picker or packer.',
     unpick: 'A button next to Pick alles that takes back everything that was picked on the picklist.',
     autoNext: 'In a batch: the shipment is made → the next picklist that still needs packing opens by itself.',
@@ -2029,6 +2029,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.14', d: '2 Dec 2026', n: ['🔵 Batches list: DAYSON alle blauwe, every blue batch to DAYSON at once (asks first)', '🧹 Batch page: the DAYSON button is now Picklijsten vrijmaken (work in progress)'] },
     { v: '4.13', d: '2 Dec 2026', n: ['📊 Batch study follows every batch someone gets (was skipping most of them)', '💤 Idle alert after 8 min and again every 8 min, counted live from the last pick'] },
     { v: '4.11', d: '2 Dec 2026', n: ['🧾 Batch log: who made a batch and who gave it back (shift leaders: Ctrl+Alt+B, or the little 🧾 next to the title on a batch page)', '🧮 BATCHES pill checks every minute'] },
     { v: '4.10', d: '2 Dec 2026', n: ['🔒 Trade PIN: you make one at your first trade, then it asks it when you send / accept a trade and when you say OK', '📝 Patch notes: this button, new versions pop up once', '♻️ Ahmad can reset every coin / skin / crate (a copy is kept)', '🧾 Every coin you get or spend is written down now'] },
@@ -2784,25 +2785,66 @@
   }
 
   /* =========================================================================
-   *  DAYSON (batch detail page)
+   *  DAYSON: move open picklists to the DAYSON account (log + chat + out of the batch + assign)
+   *  Used by "DAYSON alle blauwe" on the batches list. The batch page has "Picklijsten vrijmaken" now (WIP).
+   * ========================================================================= */
+  async function daysonMove(ids, progress) {
+    const C = CFG.dayson, ASSIGN_TO = String(C.assignTo);
+    const headers = { 'X-CSRF-TOKEN': csrf(), 'Content-Type': 'application/json', Accept: 'application/json' };
+    await ZL.loadUsers();
+    const me = await ZL.whoAmI();
+    let done = 0, i = 0;
+    const info = new Array(ids.length);
+    await Promise.all(Array.from({ length: Math.min(Math.max(1, +C.concurrency || 5), ids.length) }, async () => {
+      while (i < ids.length) {
+        const k = i++, pid = ids[k];
+        const a = await ZL.fetchAssignee(pid);
+        const original = await ZL.resolveOriginal(pid, a.id);
+        progress && progress(`opzoeken ${++done}/${ids.length}`);
+        info[k] = { pid, current: a.id, ref: a.ref, original };
+      }
+    }));
+    const todo = C.skipIfAlready ? info.filter((x) => String(x.current) !== ASSIGN_TO) : info;
+    const events = [];
+    for (let k = 0; k < todo.length; k++) {
+      const x = todo[k];
+      progress && progress(`${k + 1}/${todo.length}`);
+      const ev = {
+        ts: Date.now(), picklistId: String(x.pid), picklistRef: x.ref, src: 'batch',
+        from: { id: x.original.id, name: ZL.nameFor(x.original.id), via: x.original.via },
+        to: { id: ASSIGN_TO, name: ZL.nameFor(ASSIGN_TO) },
+        by: { id: me.id, name: me.name }, missing: [],
+      };
+      await ZL.postChat(x.pid, ZL.chatMessage(ev));
+      const pid = parseInt(x.pid, 10);
+      await fetch('/picklists/batches/unlink', { method: 'POST', headers, body: JSON.stringify({ idpicklist: pid, idpicklists: [pid] }) });
+      await fetch(`/api/v1/picklists/${x.pid}/assign`, { method: 'POST', headers, body: JSON.stringify({ iduser: ASSIGN_TO }) });
+      events.push(ev);
+    }
+    if (events.length) ZL.addEvents(events);
+    return { moved: events.length, skipped: info.length - todo.length };
+  }
+
+  function pqPopup(title, text) {
+    document.getElementById('pq-popup')?.remove();
+    addStyle('pq-popup-st', `#pq-popup{position:fixed;inset:0;z-index:2147483600;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center}
+      #pq-popup .bx{background:#fff;color:#0f172a;border-radius:14px;padding:22px 24px;min-width:280px;max-width:90vw;box-shadow:0 20px 50px rgba(0,0,0,.3);font:14px/1.45 system-ui,sans-serif;text-align:center}
+      #pq-popup h3{margin:0 0 8px;font-size:17px} #pq-popup p{margin:0 0 16px;color:#475569}
+      #pq-popup button{background:#2563eb;color:#fff;border:0;border-radius:8px;padding:7px 18px;font-weight:700;cursor:pointer}
+      html.pq-dark #pq-popup .bx{background:#161a24;color:#e2e8f0} html.pq-dark #pq-popup p{color:#94a3b8}`);
+    const o = document.createElement('div');
+    o.id = 'pq-popup';
+    o.innerHTML = `<div class="bx"><h3>${escHtml(title)}</h3><p>${escHtml(text)}</p><button>OK</button></div>`;
+    o.addEventListener('click', (e) => { if (e.target === o || e.target.tagName === 'BUTTON') o.remove(); });
+    document.body.appendChild(o);
+  }
+
+  /* =========================================================================
+   *  DAYSON (batch detail page): picked tags + "Picklijsten vrijmaken"
    * ========================================================================= */
   function dayson() {
     if (!/^\/picklists\/batches\/\d+\/?$/.test(PATH)) return;
     const C = CFG.dayson;
-    const ASSIGN_TO = String(C.assignTo);
-
-    async function mapLimit(items, limit, fn) {
-      const out = new Array(items.length);
-      let i = 0;
-      await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
-        while (i < items.length) { const k = i++; out[k] = await fn(items[k], k); }
-      }));
-      return out;
-    }
-    const openPicklistIds = () => [...new Set(
-      [...document.querySelectorAll('tr:not(.picklist-closed)')]
-        .map((r) => r.querySelector('[data-idpicklist]')?.getAttribute('data-idpicklist')).filter(Boolean)
-    )];
 
     // green tag on every picklist that is (partly) picked at the table but not closed
     const BATCH_ID = (PATH.match(/^\/picklists\/batches\/(\d+)/) || [])[1];
@@ -2838,75 +2880,94 @@
     setInterval(loadPicked, 20000);
     setInterval(paintPicked, 1500);
 
-    async function zapBatch(btn) {
-      const ids = openPicklistIds();
-      if (!ids.length) { ZL.toast('Geen open picklists in deze batch'); return; }
-      btn.disabled = true;
-      btn.innerText = `⏳ opzoeken (0/${ids.length})`;
-      const headers = { 'X-CSRF-TOKEN': csrf(), 'Content-Type': 'application/json', Accept: 'application/json' };
-      try {
-        await ZL.loadUsers();
-        const me = await ZL.whoAmI();
-        let done = 0;
-        const info = await mapLimit(ids, Math.max(1, +C.concurrency || 5), async (pid) => {
-          const a = await ZL.fetchAssignee(pid);
-          const original = await ZL.resolveOriginal(pid, a.id);
-          btn.innerText = `⏳ opzoeken (${++done}/${ids.length})`;
-          return { pid, current: a.id, ref: a.ref, original };
-        });
-        const todo = C.skipIfAlready ? info.filter((x) => String(x.current) !== ASSIGN_TO) : info;
-        const skipped = info.length - todo.length;
-        if (!todo.length) { ZL.toast('Alles stond al op ' + ZL.nameFor(ASSIGN_TO)); btn.disabled = false; btn.innerText = 'DAYSON Open Picklists'; return; }
-        const events = [];
-        for (let i = 0; i < todo.length; i++) {
-          const x = todo[i];
-          btn.innerText = `⏳ (${i + 1}/${todo.length})`;
-          const ev = {
-            ts: Date.now(), picklistId: String(x.pid), picklistRef: x.ref, src: 'batch',
-            from: { id: x.original.id, name: ZL.nameFor(x.original.id), via: x.original.via },
-            to: { id: ASSIGN_TO, name: ZL.nameFor(ASSIGN_TO) },
-            by: { id: me.id, name: me.name }, missing: [],
-          };
-          await ZL.postChat(x.pid, ZL.chatMessage(ev));
-          const pid = parseInt(x.pid, 10);
-          await fetch('/picklists/batches/unlink', { method: 'POST', headers, body: JSON.stringify({ idpicklist: pid, idpicklists: [pid] }) });
-          await fetch(`/api/v1/picklists/${x.pid}/assign`, { method: 'POST', headers, body: JSON.stringify({ iduser: ASSIGN_TO }) });
-          events.push(ev);
-        }
-        ZL.addEvents(events);
-        btn.innerText = 'Klaar!';
-        ZL.toast(`${events.length} picklist(s) overgezet${skipped ? ` · ${skipped} overgeslagen` : ''}`);
-        setTimeout(() => location.reload(), 700);
-      } catch (e) {
-        console.error(e);
-        btn.disabled = false;
-        btn.innerText = 'Error';
-      }
-    }
-
     function drawButton() {
-      if (document.getElementById('zap-btn')) return true;
+      if (document.getElementById('pq-free-btn')) return true;
       const ac = document.querySelector('.header-actions');
       if (!ac) return false;
       const btn = document.createElement('button');
-      btn.id = 'zap-btn';
+      btn.id = 'pq-free-btn';
       btn.className = 'btn';
       btn.setAttribute('style', 'background:#FF0034!important;color:#fff!important;margin-left:10px;font-weight:bold;border:none;padding:6px 16px;cursor:pointer;');
-      btn.innerHTML = 'DAYSON Open Picklists';
-      btn.onclick = (e) => {
-        e.preventDefault();
-        const ids = openPicklistIds();
-        const n = ids.length;
-        if (!n) { ZL.toast('Geen open picklists in deze batch'); return; }
-        const busy = pickState ? ids.map((id) => pickState.get(String(id))).filter((e) => e && !e.closed && e.picked > 0) : [];
-        const warn = busy.length ? `\n\nLet op: ${busy.length} daarvan ${busy.length > 1 ? 'zijn' : 'is'} al (deels) gepickt: ${busy.map((e) => `${e.alias || e.id} ${e.picked}/${e.total}`).join(', ')}` : '';
-        if (confirm(`${n} open picklist(s) overzetten naar ${ZL.nameFor(ASSIGN_TO)}?${warn}`)) zapBatch(btn);
-      };
+      btn.textContent = 'Picklijsten vrijmaken';
+      btn.onclick = (e) => { e.preventDefault(); pqPopup('Picklijsten vrijmaken', 'Work in progress'); };
+      ac.appendChild(btn);
+      return true;
+    }
+    if (!drawButton()) { let n = 0; const iv = setInterval(() => { if (drawButton() || ++n > 30) clearInterval(iv); }, 500); }
+  }
+
+  /* =========================================================================
+   *  DAYSON ALL (batches list): every blue (dayson) batch → its open picklists to DAYSON, with a confirm
+   * ========================================================================= */
+  function daysonAll() {
+    if (!/^\/picklists\/batches\/?$/.test(PATH)) return;
+    const TH = +CFG.batchOpt.daysonThreshold || 3;
+    let busy = false;
+    // the blue ones: open batches on the page with 1..threshold open picklists (same rule as the blue border)
+    async function findBlue(btn) {
+      const ids = [];
+      document.querySelectorAll('.picqer-table tbody tr').forEach((row) => {
+        const t = row.textContent;
+        if (t.includes('Compleet') || t.includes('Geannuleerd') || t.toLowerCase().includes('singles')) return;
+        const id = ((row.querySelector('a[href*="/picklists/batches/"]')?.getAttribute('href') || '').match(/\/picklists\/batches\/(\d+)/) || [])[1];
+        if (id && !ids.includes(id)) ids.push(id);
+      });
+      const out = [];
+      let n = 0;
+      for (let k = 0; k < ids.length; k += 6) {
+        const got = await Promise.all(ids.slice(k, k + 6).map((id) => batchJson(id, 20000).catch(() => null)));
+        got.forEach((b, j) => {
+          if (!b || !Array.isArray(b.picklists)) return;
+          const live = b.picklists.filter((p) => p.status !== 'closed' && p.status !== 'cancelled');
+          if (live.length > 0 && live.length <= TH) out.push({ id: ids[k + j], nr: b.picklist_batchid || ids[k + j], open: live.map((p) => String(p.idpicklist)), busy: live.filter((p) => (+p.total_collected || 0) > 0).length });
+        });
+        btn.textContent = `⏳ zoeken ${(n += 6) > ids.length ? ids.length : n}/${ids.length}`;
+      }
+      return out;
+    }
+    async function go(btn) {
+      if (busy) return;
+      busy = true; btn.disabled = true;
+      try {
+        const blue = await findBlue(btn);
+        const pls = blue.reduce((a, b) => a + b.open.length, 0), part = blue.reduce((a, b) => a + b.busy, 0);
+        if (!blue.length) { ZL.toast('Geen blauwe (dayson) batches op deze pagina'); return; }
+        const warn = part ? `\n\nLet op: ${part} daarvan ${part > 1 ? 'zijn' : 'is'} al (deels) gepickt.` : '';
+        if (!confirm(`${blue.length} blauwe batch(es) · ${pls} open picklist(s) overzetten naar ${ZL.nameFor(String(CFG.dayson.assignTo))}?\n\nBatches: ${blue.map((b) => b.nr).join(', ')}${warn}`)) return;
+        let moved = 0, skipped = 0;
+        for (let k = 0; k < blue.length; k++) {
+          const r = await daysonMove(blue[k].open, (p) => { btn.textContent = `⏳ batch ${k + 1}/${blue.length} · ${p}`; });
+          moved += r.moved; skipped += r.skipped;
+        }
+        ZL.toast(`${moved} picklist(s) uit ${blue.length} batch(es) overgezet${skipped ? ` · ${skipped} overgeslagen` : ''}`);
+        btn.textContent = 'Klaar!';
+        setTimeout(() => location.reload(), 900);
+        return;
+      } catch (e) {
+        console.error(e);
+        ZL.toast('DAYSON alle blauwe: fout · ' + (e && e.message || e));
+      } finally {
+        busy = false; btn.disabled = false;
+        if (btn.textContent !== 'Klaar!') btn.textContent = 'DAYSON alle blauwe';
+      }
+    }
+    function drawButton() {
+      if (document.getElementById('pq-dayson-all')) return true;
+      const ac = document.querySelector('.header-actions') || document.querySelector('.page-heading, h1.page-title, .page-title');
+      if (!ac) return false;
+      const btn = document.createElement('button');
+      btn.id = 'pq-dayson-all';
+      btn.className = 'btn';
+      btn.title = 'Alle blauwe batches op deze pagina (1 tot ' + TH + ' open picklists): de open picklists naar DAYSON';
+      btn.setAttribute('style', 'background:#2563eb!important;color:#fff!important;margin-left:10px;font-weight:bold;border:none;padding:6px 16px;cursor:pointer;');
+      btn.textContent = 'DAYSON alle blauwe';
+      btn.onclick = (e) => { e.preventDefault(); go(btn); };
       ac.appendChild(btn);
       return true;
     }
     ZL.loadUsers();
     if (!drawButton()) { let n = 0; const iv = setInterval(() => { if (drawButton() || ++n > 30) clearInterval(iv); }, 500); }
+    setInterval(drawButton, 3000); // Picqer redraws the header now and then
   }
 
   /* =========================================================================
@@ -10430,6 +10491,7 @@
     if (use('zap') || use('dayson')) safe('zaplog-overview', ZL.installOverview);
     if (use('zap')) safe('zap', zap);
     if (use('dayson')) safe('dayson', dayson);
+    if (use('dayson')) safe('daysonAll', daysonAll);
     if (use('comboBatcher')) safe('comboBatcher', comboBatcher);
     if (use('autoNext')) safe('autoNext', autoNext);
     if (use('cardColor')) safe('cardColor', cardColor);
