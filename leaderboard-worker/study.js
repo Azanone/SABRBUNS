@@ -6,8 +6,13 @@ import { NOT_PEOPLE } from './game.js';
 
 const PAUSE = 10 * 60; // a gap of 10+ min between two picks = a pause, not walking
 const ms = (s) => { const t = Date.parse(String(s || '').replace(' ', 'T')); return isFinite(t) ? t : null; };
-// aisle = the start of the location: letters ("A12-03" → A) or the first number ("12-03-01" → 12)
-const aisleOf = (loc) => { const m = String(loc || '').trim().match(/^[A-Za-z]+|^\d+/); return m ? m[0].toUpperCase() : '?'; };
+// aisle: hall + aisle for TRL locations ("H1.G02.06" → H1.G02), else letters ("A12-03" → A) or the first number ("12-03-01" → 12)
+const aisleOf = (loc) => {
+  const L = String(loc || '').trim();
+  const h = L.match(/^(H\d+)[.\-\s]+([A-Za-z]*\d+)/i);
+  if (h) return `${h[1]}.${h[2]}`.toUpperCase();
+  const m = L.match(/^[A-Za-z]+|^\d+/); return m ? m[0].toUpperCase() : '?';
+};
 const med = (a) => { const s = a.filter((x) => isFinite(x)).sort((x, y) => x - y); if (!s.length) return null; const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const q = (a, p) => { const s = a.filter((x) => isFinite(x)).sort((x, y) => x - y); if (!s.length) return null; const i = (s.length - 1) * p, lo = Math.floor(i); return s[lo] + (s[Math.min(lo + 1, s.length - 1)] - s[lo]) * (i - lo); };
 const r1 = (x) => (x == null ? null : Math.round(x * 10) / 10);
@@ -149,12 +154,15 @@ function rowOf(r) {
     gaps.push({ g, sw: aisleOf(done[i].k) !== aisleOf(done[i - 1].k) });
   }
   const pick = r.end && r.first ? r.end - r.first : null;
+  // start = when the batch was made (pickers make their own: binding counts from there), else first seen
+  const start = r.created && r.created <= r.seen && r.seen - r.created <= 15 * 60 ? r.created : r.seen;
   const active = pick != null ? Math.max(0, pick - pause) : null;
   return {
     id: r.id, nr: r.nr, wh: r.wh, who: r.who, type: r.type, n: r.n, items, stops, skus, aisles,
     state: r.end ? 'done' : r.gone ? (r.back ? 'given back' : 'gone') : r.first ? 'picking' : r.bound ? 'bound' : 'waiting', late: !!r.late, who2: r.who2 || null,
     seen: r.seen, preBound: !!r.preBound,
-    bind: r.late ? null : r.bound != null && !r.preBound ? r.bound - r.seen : r.preBound ? 0 : null,
+    bind: r.late ? null : r.bound != null && !r.preBound ? Math.max(0, r.bound - start) : r.preBound ? 0 : null,
+    setup: r.late || !r.first ? null : Math.max(0, r.first - start), // made → first pick (cart ready: boxes in, full ones out)
     toFirst: r.first && r.bound ? r.first - r.bound : null,
     pick, pause, active, total: r.end ? r.end - r.seen : null,
     got: r.got, gaps,
@@ -213,7 +221,7 @@ export function studyView(S, names = {}, whNames = {}) {
     model: model && { a: r1(model.a), b: r1(model.b), c: r1(model.c), kind: model.kind, good: r1(good), typical: r1(typical) },
     stats: {
       bind: { med: med(binds), p25: q(binds, 0.25), p75: q(binds, 0.75), n: binds.length },
-      toFirst: med(done.map((r) => r.toFirst)),
+      toFirst: med(done.map((r) => r.toFirst)), setup: med(done.map((r) => r.setup)), setupLong: done.filter((r) => r.setup > 300).length,
       perStop: r1(med(done.map((r) => r.perStop))), perItem: r1(med(done.map((r) => r.perItem))),
       gapSame: r1(med(allGaps.filter((g) => !g.sw).map((g) => g.g))), gapSwitch: r1(med(allGaps.filter((g) => g.sw).map((g) => g.g))),
       pauses: done.filter((r) => r.pause > 0).length,

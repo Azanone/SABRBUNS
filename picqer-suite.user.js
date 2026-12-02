@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.14
+// @version      4.15
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -1924,8 +1924,9 @@
         if (stMsg) h += `<div class="err">${escHtml(stMsg)}</div>`;
         if (v.none) { box.innerHTML = h + `<p class="mut" style="margin-top:14px">Nothing followed yet.${own ? ' Start it above: from then on every batch that somebody gets is timed until everything is picked.' : ' Ahmad starts it.'}</p>`; return; }
         h += `<div class="kp">
-          <div class="k"><b>${ss(st.bind && st.bind.med)}</b><span>time to bind (letters + containers)${st.bind && st.bind.n ? ` · ${ss(st.bind.p25)}–${ss(st.bind.p75)}` : ''}</span></div>
+          <div class="k"><b>${ss(st.bind && st.bind.med)}</b><span>made → bound (letters + containers)${st.bind && st.bind.n ? ` · ${ss(st.bind.p25)}–${ss(st.bind.p75)}` : ''}</span></div>
           <div class="k"><b>${ss(st.toFirst)}</b><span>bound → first pick</span></div>
+          <div class="k"><b>${ss(st.setup)}</b><span>made → first pick · up to 5 min is normal (boxes in, full ones out)${st.setupLong ? ` · ${st.setupLong} over 5 min` : ''}</span></div>
           <div class="k"><b>${st.perStop == null ? '–' : st.perStop + ' s'}</b><span>per stop (location)</span></div>
           <div class="k"><b>${st.perItem == null ? '–' : st.perItem + ' s'}</b><span>per item</span></div>
           <div class="k"><b>${st.gapSame == null ? '–' : st.gapSame + ' s'} · ${st.gapSwitch == null ? '–' : st.gapSwitch + ' s'}</b><span>stop → stop · same aisle · other aisle</span></div>
@@ -1939,9 +1940,9 @@
         if ((v.people || []).length) {
           h += `<h3>People</h3><div class="wrap"><table><tr><th>Picker</th><th class="n">Batches</th><th class="n">vs target</th><th class="n">Bind</th><th class="n">Per stop</th></tr>${v.people.map((p) => `<tr><td>${escHtml(p.name)}</td><td class="n">${p.n}</td><td class="n"><span class="pc ${pctCls(p.ratio)}">${p.ratio == null ? '–' : Math.round(p.ratio) + '%'}</span></td><td class="n">${ss(p.bind)}</td><td class="n">${p.perStop == null ? '–' : p.perStop + ' s'}</td></tr>`).join('')}</table></div><div class="mut" style="font-size:11px;margin-top:4px">vs target: 100% = normal, under 100% = faster than normal</div>`;
         }
-        h += `<h3>Batches</h3><div class="wrap"><table><tr><th>Batch</th><th>Picker</th><th></th><th class="n">Picklists</th><th class="n">Stops</th><th class="n">Items</th><th class="n">Aisles</th><th class="n">Bind</th><th class="n">→ 1st pick</th><th class="n">Pick</th><th class="n">Pause</th><th class="n">Target</th><th class="n">Result</th></tr>
+        h += `<h3>Batches</h3><div class="wrap"><table><tr><th>Batch</th><th>Picker</th><th></th><th class="n">Picklists</th><th class="n">Stops</th><th class="n">Items</th><th class="n">Aisles</th><th class="n" title="from when the batch was made">Bind</th><th class="n">→ 1st pick</th><th class="n" title="made → first pick · up to 5 min is normal">Setup</th><th class="n">Pick</th><th class="n">Pause</th><th class="n">Target</th><th class="n">Result</th></tr>
           ${(v.rows || []).map((r) => { const p = r.ratio == null ? null : Math.round(r.ratio * 100); return `<tr><td><a href="${location.origin}/picklists/batches/${encodeURIComponent(r.id)}" target="_blank">${escHtml(r.nr)}</a>${r.whName && !v.wh ? ` <span class="mut">${escHtml(r.whName)}</span>` : ''}</td><td>${escHtml(r.name)}</td><td><span class="st ${r.state.replace(/\s+/g, '-')}">${r.state}${r.late ? ' <i class="mut" title="was already being picked when the study first saw it · not in the target">late</i>' : ''}${r.state === 'picking' && r.items ? ` ${Math.round((r.got / r.items) * 100)}%` : ''}</span></td>
-            <td class="n">${r.n}</td><td class="n">${r.stops}</td><td class="n">${r.items}</td><td class="n">${r.aisles}</td><td class="n">${r.preBound ? '<span class="mut" title="was bound already when it was given out">pre</span>' : ss(r.bind)}</td><td class="n">${ss(r.toFirst)}</td><td class="n">${ss(r.active)}</td><td class="n">${r.pause ? ss(r.pause) : ''}</td>
+            <td class="n">${r.n}</td><td class="n">${r.stops}</td><td class="n">${r.items}</td><td class="n">${r.aisles}</td><td class="n">${r.preBound ? '<span class="mut" title="was bound already when it was given out">pre</span>' : ss(r.bind)}</td><td class="n">${ss(r.toFirst)}</td><td class="n"${r.setup > 300 ? ' style="color:#d97706;font-weight:700" title="over 5 min"' : ''}>${ss(r.setup)}</td><td class="n">${ss(r.active)}</td><td class="n">${r.pause ? ss(r.pause) : ''}</td>
             <td class="n">${r.target ? `${ss(r.target.typical)}` : '–'}</td><td class="n">${p == null ? '' : `<span class="pc ${pctCls(p)}">${p}%</span>`}</td></tr>`; }).join('')}</table></div>`;
         box.innerHTML = h;
       }
@@ -2029,6 +2030,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.15', d: '3 Dec 2026', n: ['📊 Batch study: aisles counted right (H1.G02 ≠ H1.G03)', '⏱️ Bind + new Setup column count from when the batch was made, up to 5 min setup is normal'] },
     { v: '4.14', d: '2 Dec 2026', n: ['🔵 Batches list: DAYSON alle blauwe, every blue batch to DAYSON at once (asks first)', '🧹 Batch page: the DAYSON button is now Picklijsten vrijmaken (work in progress)'] },
     { v: '4.13', d: '2 Dec 2026', n: ['📊 Batch study follows every batch someone gets (was skipping most of them)', '💤 Idle alert after 8 min and again every 8 min, counted live from the last pick'] },
     { v: '4.11', d: '2 Dec 2026', n: ['🧾 Batch log: who made a batch and who gave it back (shift leaders: Ctrl+Alt+B, or the little 🧾 next to the title on a batch page)', '🧮 BATCHES pill checks every minute'] },
