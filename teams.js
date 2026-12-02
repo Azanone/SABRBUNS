@@ -42,7 +42,8 @@ window.PQ_TEAMS = {
         33562, // Abdullah Salem
         33243, // Pawel Struzynski
         39033, // Rezzan Mert
-        36789 // Denis Tuchiu
+        36789, // Denis Tuchiu
+        32651 // Egehan Akali
       ]
     },
     {
@@ -52,7 +53,6 @@ window.PQ_TEAMS = {
         35714, // Jokke Jacobs
         18089, // Rodney Huijgen
         23384, // Joshua van der Meer
-        32651, // Egehan Akali
         32254, // Stijn Laurijssens
         17545, // Sid Rietveld
         17155, // Najib El-Yakoubi
