@@ -457,7 +457,7 @@ export function profile(st, id, today, now = Date.now(), v = 0) {
   return {
     id, today: day[id] || { n: 0, multis: 0, singles: 0, points: 0, kingMin: 0 }, rankToday: pos < 0 ? null : pos + 1, ofToday: ranked.length,
     balance: r3(a.coins - a.spent), coins: a.coins, spent: a.spent, points: st.acct[id] ? totalPoints(st, id) : 0, owned: a.owned,
-    noSkins: !!a.noSkins,
+    noSkins: !!a.noSkins, skinsOn: !!a.skinsOn,
     skin: a.skinOffUntil > now ? null : stolenOf(a, now) ? a.stolen.skin : a.skin, mySkin: a.skin, color: a.skinOffUntil > now ? null : stolenOf(a, now) ? a.stolen.color : a.color || null, stolen: stolenOf(a, now), myColor: a.color || null, kingTotal: a.kingTotal, kingBest: a.kingBest, picklists: a.picklists,
     pickPoints: a.pickPoints || 0, batches: a.batches || 0, pickToday: ((st.pdays || {})[today] || {})[id] || { batches: 0, locations: 0, items: 0, points: 0 },
     inv: a.inv || [], news: (a.news || []).filter((x) => v >= 392 || !NEW_NEWS.includes(x.kind)), items: ITEMS, tiers: TIERS,
@@ -1019,6 +1019,7 @@ export function adminOp(st, op, target, b, now, today, rnd = Math.random) {
   else if (op === 'pass') { const p = passOf(a); p.owned = true; passCatchUp(st, target, now, rnd); note('battle pass'); }
   else if (op === 'xp') { if (!n) return { err: 'amount?' }; const p = passOf(a); p.xp = Math.max(0, r3(p.xp + n)); passCatchUp(st, target, now, rnd); note(`${n} XP`); }
   else if (op === 'clear') { a.frozenUntil = 0; a.skinOffUntil = 0; a.stolen = null; note('cleared freeze / skin off / stolen skin'); }
+  else if (op === 'skinson') { a.skinsOn = !!b.on; note(`skins ${a.skinsOn ? 'ALWAYS ON (also when off for everyone)' : 'back to normal'} for this person`); }
   else if (op === 'noskins') { a.noSkins = !!b.on; note(`skins ${a.noSkins ? 'OFF' : 'on'} for this person`); }
   else if (op === 'boost') { a.boostUntil = Math.max(a.boostUntil || 0, now) + Math.max(1, n || 30) * 60000; note(`boost ${n || 30} min`); }
   else return { err: 'unknown' };

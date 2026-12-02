@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.09
+// @version      4.10
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -49,7 +49,7 @@
       const l = JSON.parse(localStorage.getItem('pqsuite_skin_last_v1') || 'null');
       if (!l || !l.id || !l.base) return null;
       const fl = JSON.parse(localStorage.getItem('pqsuite_flags_v1') || 'null');
-      if (fl && fl.skins === false) return null; // Ahmad switched skins off for everyone
+      if (fl && fl.skins === false && localStorage.getItem('pqsuite_skinson_v1') !== '1') return null; // Ahmad switched skins off for everyone (unless always on for you)
       const r = document.documentElement;
       const put = (id, css) => { const st = document.createElement('style'); st.id = id; st.textContent = css; (document.head || r).appendChild(st); };
       if (l.vars) {
@@ -76,7 +76,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.09';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.10';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -1850,6 +1850,65 @@
         if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyS') { e.preventDefault(); stOpen(); }
       });
     }
+  }
+
+  /* =========================================================================
+   *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
+   * ========================================================================= */
+  const PATCH_NOTES = [
+    { v: '4.10', d: '2 Dec 2026', n: ['🔒 Trade PIN: you make one at your first trade, then it asks it when you send / accept a trade and when you say OK', '📝 Patch notes: this button, new versions pop up once', '♻️ Ahmad can reset every coin / skin / crate (a copy is kept)', '🧾 Every coin you get or spend is written down now'] },
+    { v: '4.09', d: '2 Dec 2026', n: ['🌙 Admin + settings readable in dark mode'] },
+    { v: '4.08', d: '2 Dec 2026', n: ['🛠️ Shift+9: see someone’s skins + inventory, who has which skin'] },
+    { v: '4.07', d: '1 Dec 2026', n: ['⚡ Pick all (A): without Picqer’s Pick alles button it picks everything, reloads once and makes the shipment by itself (also presses the blue Zending maken)', 'With the Pick alles button: A just clicks it'] },
+    { v: '4.04', d: '1 Dec 2026', n: ['📦 Grouped batch: BE pick-up all first (option) + max SKUs per shop', '🛒 Optimized batches keep their own shops', '🤝 Trades + spins go to Discord'] },
+    { v: '4.02', d: '28 Nov 2026', n: ['🎨 50 new skins', '🎁 Open up to 10 crates at once, blue / purple / gold reveal', '🍀 Pity: a crate for sure within 50 rolls (from 35 the chance goes up), a rare within 300'] },
+    { v: '4.00', d: '27 Nov 2026', n: ['📚 Inventory stacks (×3)', '🧮 BATCHES pill + FEDEX pill (shift leaders)'] },
+  ];
+  function patchNotes() {
+    const CUR = PATCH_NOTES[0].v, KEY = 'pqsuite_pn_seen_v1';
+    const vnum = (v) => String(v || '0').split('.').reduce((a, x) => a * 1000 + (+x || 0), 0);
+    addStyle('pq-pn-style', `
+      #pq-pn-b{display:inline-flex;align-items:center;gap:4px;margin-right:8px;height:24px;padding:0 8px;border-radius:7px;border:1px solid rgba(255,255,255,.16);color:inherit !important;font:700 11px system-ui,sans-serif;text-decoration:none !important;cursor:pointer;position:relative}
+      #pq-pn-b:hover{background:rgba(255,255,255,.1)} #pq-pn-b.new::after{content:'';position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:#f43f5e;box-shadow:0 0 0 2px rgba(0,0,0,.25)}
+      #pq-pn{position:fixed;inset:0;z-index:2147483004;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.45);padding:16px;font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
+      #pq-pn .pn{width:min(460px,100%);max-height:80vh;overflow:auto;background:#fff;color:#0f172a;border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.3);padding:18px 20px}
+      html.pq-dark #pq-pn .pn{background:#111827;color:#f1f5f9}
+      #pq-pn h2{margin:0 0 2px;font-size:17px} #pq-pn .sub{color:#64748b;font-size:12px;margin-bottom:12px}
+      #pq-pn .v{margin:12px 0 4px;font-weight:800} #pq-pn .v small{font-weight:500;color:#64748b;margin-left:6px} #pq-pn .v.cur{color:#6366f1}
+      #pq-pn ul{margin:0;padding-left:18px} #pq-pn li{margin:3px 0;line-height:1.4}
+      #pq-pn .bt{display:flex;justify-content:flex-end;margin-top:14px} #pq-pn button{font:700 12.5px system-ui,sans-serif;padding:7px 18px;border-radius:8px;border:0;background:#6366f1;color:#fff;cursor:pointer}`);
+    const seen = () => { try { return localStorage.getItem(KEY) || ''; } catch (_) { return ''; } };
+    const isNew = () => vnum(seen()) < vnum(CUR);
+    function open() {
+      document.getElementById('pq-pn')?.remove();
+      const last = seen();
+      const d = document.createElement('div');
+      d.id = 'pq-pn';
+      d.innerHTML = `<div class="pn"><h2>📝 What's new</h2><div class="sub">Picqer Suite ${escHtml(CUR)}</div>${PATCH_NOTES.map((p, i) => `<div class="v${i === 0 ? ' cur' : ''}">${escHtml(p.v)}<small>${escHtml(p.d)}${vnum(p.v) > vnum(last) && last ? ' · new for you' : ''}</small></div><ul>${p.n.map((x) => `<li>${escHtml(x)}</li>`).join('')}</ul>`).join('')}<div class="bt"><button>Got it</button></div></div>`;
+      document.body.appendChild(d);
+      const close = () => { d.remove(); try { localStorage.setItem(KEY, CUR); } catch (_) {} document.getElementById('pq-pn-b')?.classList.remove('new'); };
+      d.querySelector('button').onclick = close;
+      d.addEventListener('mousedown', (e) => { if (e.target === d) close(); });
+      document.addEventListener('keydown', function esc(e) { if (e.key === 'Escape' && document.getElementById('pq-pn')) { close(); document.removeEventListener('keydown', esc); } });
+    }
+    function button() {
+      const nav = document.querySelector('.layout-header-navigation');
+      if (!nav) return;
+      let b = document.getElementById('pq-pn-b');
+      if (!b) {
+        b = document.createElement('a'); b.id = 'pq-pn-b'; b.href = '#'; b.title = 'Patch notes · what changed';
+        b.innerHTML = '📝<span>' + escHtml(CUR) + '</span>';
+        b.addEventListener('click', (e) => { e.preventDefault(); open(); });
+      }
+      const coin = document.getElementById('pq-hb'), acc = nav.querySelector('.layout-header-account');
+      const before = coin || acc;
+      if (before && before.parentNode && b.nextSibling !== before) before.parentNode.insertBefore(b, before);
+      else if (!before && !b.isConnected) nav.appendChild(b);
+      b.classList.toggle('new', isNew());
+    }
+    button();
+    setInterval(button, 4000); // the coins button comes later: stay next to it
+    if (isNew() && !/\/login/.test(location.pathname)) setTimeout(open, seen() ? 1800 : 3500); // first time ever: a bit later
   }
 
   /* =========================================================================
@@ -6440,6 +6499,7 @@
   }
   const SKIN_VARS = ['--th', '--ah', '--as', '--acc', '--on-acc', '--hbg'];
   // Ahmad can switch skins off for one person (Shift+9 → that person → Skins)
+  const skinsOnMe = () => { try { return localStorage.getItem('pqsuite_skinson_v1') === '1'; } catch (_) { return false; } };
   const noSkinMe = () => { try { return !!(JSON.parse(localStorage.getItem('pqsuite_noskin_v1') || '{}') || {})[ME.id]; } catch (_) { return false; } };
   const LS_SKIN_LAST = 'pqsuite_skin_last_v1'; // the skin this PC showed last: put on right away on the next page (no white flash)
   let skinNow = EARLY_SKIN, skinBuilt = false;
@@ -6447,7 +6507,7 @@
   // color = 'voidescent' or nothing · only animated skins take a color
   function applySkin(id, color) {
     if (id === 'voidescent') { id = 'eclipse'; color = 'voidescent'; } // the old Voidescent skin = Eclipse in the Voidescent color
-    id = SKIN_LOOK[id] && !SKIN_LOOK[id].color && !flagOff('skins') && can('skins') && !noSkinMe() ? id : null; // off for everyone (Shift+9), not for this team, or off for this person
+    id = SKIN_LOOK[id] && !SKIN_LOOK[id].color && (skinsOnMe() || (!flagOff('skins') && can('skins'))) && !noSkinMe() ? id : null; // off for everyone (Shift+9), not for this team, or off for this person
     const k = SKIN_LOOK[id];
     const vd = !!(k && color === 'voidescent' && animated(k));
     const key = id ? id + (vd ? '+void' : '') : null;
@@ -7736,6 +7796,7 @@
     function setProf(p) {
       if (!p) return p;
       prof = p;
+      try { if ((localStorage.getItem('pqsuite_skinson_v1') === '1') !== !!p.skinsOn) { if (p.skinsOn) localStorage.setItem('pqsuite_skinson_v1', '1'); else localStorage.removeItem('pqsuite_skinson_v1'); skinBuilt = false; } } catch (_) {}
       try { const m = JSON.parse(localStorage.getItem('pqsuite_noskin_v1') || '{}') || {}; if (!!m[ME_ID] !== !!p.noSkins) { if (p.noSkins) { m[ME_ID] = 1; localStorage.removeItem('pqsuite_skin_last_v1'); } else delete m[ME_ID]; localStorage.setItem('pqsuite_noskin_v1', JSON.stringify(m)); skinBuilt = false; } } catch (_) {}
       skinSave(ME_ID, p.skin, p.color);
       applySkin(p.skin, p.color);
@@ -8143,7 +8204,7 @@
     // ---------- 👁 try a skin for 10 sec (only on your screen) ----------
     let tryT = null;
     function trySkin(id, color) {
-      if (flagOff('skins') || !can('skins')) return toast('skins are off right now');
+      if ((flagOff('skins') || !can('skins')) && !skinsOnMe()) return toast('skins are off right now');
       if (noSkinMe()) return toast('skins are off for you');
       clearInterval(tryT);
       document.getElementById('pq-try')?.remove();
@@ -8391,9 +8452,43 @@
     const lsIds = (key) => ({ has: (x) => (lsGet(key, []) || []).includes(x), add: (x) => { const a = lsGet(key, []) || []; if (!a.includes(x)) { a.push(x); lsSet(key, a.slice(-100)); } } });
     const trPrompted = lsIds('pqsuite_trade_asked_v1'), trSeenEnd = lsIds('pqsuite_trade_ended_v1');
     const trOther = (t) => (t.from === ME_ID ? t.to : t.from);
+    // trade PIN: made at the first trade, asked when you send / accept a trade and when you say OK (once per trade)
+    const trPins = {};
+    function pinAsk(mode, msg) {
+      return new Promise((done) => {
+        document.getElementById('pq-pin')?.remove();
+        const d = document.createElement('div');
+        d.id = 'pq-pin';
+        d.innerHTML = `<div class="pk"><b>${mode === 'set' ? '🔒 Make a trade PIN' : '🔒 Trade PIN'}</b><p>${mode === 'set' ? '4 to 6 numbers · you need it for every trade from now on · nobody else can trade with your stuff' : 'type your trade PIN'}</p>
+          <input type="password" inputmode="numeric" maxlength="6" autocomplete="off" class="p1" placeholder="PIN">${mode === 'set' ? '<input type="password" inputmode="numeric" maxlength="6" autocomplete="off" class="p2" placeholder="same PIN again">' : ''}
+          <div class="er">${escHtml(msg || '')}</div><div class="bt"><button class="no">Cancel</button><button class="ok">${mode === 'set' ? 'Save PIN' : 'OK'}</button></div></div>`;
+        document.body.appendChild(d);
+        const p1 = d.querySelector('.p1'), p2 = d.querySelector('.p2'), er = d.querySelector('.er');
+        const end = (v) => { d.remove(); done(v); };
+        const go = () => {
+          const v = p1.value.trim();
+          if (!/^\d{4,6}$/.test(v)) { er.textContent = '4 to 6 numbers'; return; }
+          if (p2 && p2.value.trim() !== v) { er.textContent = 'not the same twice'; return; }
+          end(v);
+        };
+        d.querySelector('.ok').onclick = go;
+        d.querySelector('.no').onclick = () => end(null);
+        d.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') go(); if (e.key === 'Escape') end(null); });
+        setTimeout(() => p1.focus(), 20);
+      });
+    }
     async function tradePost(op, b) {
       let j;
-      try { j = await post('trade', { id: ME_ID, op, ...b }); } catch (e) { j = { err: 'could not reach the middle stop' }; }
+      const tid = b && b.trade;
+      const send = async (extra) => { try { return await post('trade', { id: ME_ID, op, ...b, ...extra }); } catch (e) { return { err: 'could not reach the middle stop' }; } };
+      j = await send(tid && trPins[tid] ? { pin: trPins[tid] } : {});
+      for (let i = 0; i < 4 && j && j.needPin; i++) {
+        const v = await pinAsk(j.needPin, i || j.needPin === 'set' ? j.err : '');
+        if (!v) { j = { ...j, err: 'cancelled · no PIN' }; break; }
+        if (j.needPin === 'set') j = await send({ pinNew: v, pin: v });
+        else j = await send({ pin: v });
+        if (j && !j.needPin) { if (tid) trPins[tid] = v; if (j.trade) trPins[j.trade] = v; }
+      }
       if (j.trades) handleTrades(j.trades);
       return j;
     }
@@ -8684,7 +8779,7 @@
     const typing = (t) => t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName));
     document.addEventListener('keydown', (e) => {
       if (e.ctrlKey && e.altKey && !e.shiftKey && (e.key || '').toLowerCase() === 'l') { e.preventDefault(); if (document.getElementById('pq-lb-ov')) close('pq-lb-ov'); else showList(); return; }
-      if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'Digit9' && isOwner() && URL_ && !typing(e.target)) { loneKey(e, () => (document.getElementById('pq-adm-ov') ? openAdmin() : unlock('Shift+9').then((ok) => ok && openAdmin()))); return; }
+      if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'Digit9' && isOwner() && URL_ && !typing(e.target)) { loneKey(e, () => (document.getElementById('pq-adm-ov') ? openAdmin() : unlock('Shift+9', true).then((ok) => ok && openAdmin()))); return; }
       if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyP' && use('pickStats')) { e.preventDefault(); if (document.getElementById('pq-pk-ov')) close('pq-pk-ov'); else openPk(false); return; }
       if (e.key === 'Escape' && document.getElementById('pq-lock')) return;
       if (e.key === 'Escape') {
@@ -8754,6 +8849,21 @@
           <div class="ad-r"><label>To</label><select id="ad-ato">${toOpts}</select><span class="ad-mut">for</span><select id="ad-ah">${hOpt}</select><button class="buy" data-adann>Send</button><small class="ad-cnt">${adm.annText.length}/500</small></div>
           <div class="ad-anns">${list}</div></div>`;
       }
+      // where their coins came from: per kind in / out, then the last moves (newest first)
+      const LED_NAME = { packing: '📦 packing (+ quests, streak, king, drops)', picking: '🛒 picking', 'crate open': '🎁 crates opened', item: '✨ items', 'skin crate': '🎰 skin crate', shop: '🛍️ shop', trade: '🤝 trades', pass: '🎟️ pass', admin: '🛠️ admin', 'daily login': '📅 daily login', 'shipment error': '⚠️ shipment errors', fx: '💫 name effects', 'shift report': '🗒️ shift report' };
+      function ledgerHtml() {
+        const L = adm.led;
+        if (!L) return '<div class="iv-empty">…</div>';
+        if (L.none) return '<div class="iv-empty">nothing traced yet · from now on every coin is written down</div>';
+        const rows = Object.entries(L.tot || {}).sort((a, b) => (b[1].in - b[1].out) - (a[1].in - a[1].out));
+        const sumIn = rows.reduce((x, [, t]) => x + t.in, 0), sumOut = rows.reduce((x, [, t]) => x + t.out, 0);
+        const when = (t) => new Date(t).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+        return `<div class="ad-led"><table><tr><th>from</th><th class="n">in</th><th class="n">out</th><th class="n">net</th><th class="n">times</th></tr>
+          ${L.open ? `<tr class="mut"><td>before tracking started</td><td class="n" colspan="3">${int(L.open)}</td><td></td></tr>` : ''}
+          ${rows.map(([k, t]) => `<tr><td>${escHtml(LED_NAME[k] || k)}</td><td class="n good">${t.in ? '+' + int(t.in) : ''}</td><td class="n bad">${t.out ? '−' + int(t.out) : ''}</td><td class="n"><b>${int(t.in - t.out)}</b></td><td class="n mut">${t.n}</td></tr>`).join('')}
+          <tr class="tot"><td>now</td><td class="n good">+${int(sumIn)}</td><td class="n bad">${sumOut ? '−' + int(sumOut) : ''}</td><td class="n"><b>${int((L.open || 0) + sumIn - sumOut)}</b></td><td></td></tr></table>
+          <details><summary>last ${Math.min(60, (L.log || []).length)} moves</summary><div class="ad-ledlog">${(L.log || []).slice(-60).reverse().map(([t, k, d, bal, note]) => `<div><span class="mut">${when(t)}</span><span>${escHtml(LED_NAME[k] || k)}${note ? ` <i class="mut">${escHtml(note)}</i>` : ''}</span><b class="${d >= 0 ? 'good' : 'bad'}">${d >= 0 ? '+' : '−'}${int(Math.abs(d))}</b><span class="mut">= ${int(bal)}</span></div>`).join('')}</div></details></div>`;
+      }
       // per person: what they have (skins + inventory, take with ✕ / −1), then give / take
       const skinCard = (id) => {
         const wear = p.mySkin === id || p.color === id, col = RARITY[id] || '#94a3b8';
@@ -8790,6 +8900,7 @@
         </div>
         <div class="ad-sec"><h4>Skins <small>${owned.length}</small></h4>${owned.length ? `<div class="ad-skg">${owned.map(skinCard).join('')}</div>` : '<div class="iv-empty">no skins</div>'}</div>
         <div class="ad-sec"><h4>Inventory <small>${(p.inv || []).length}</small></h4>${(p.inv || []).length ? `<div class="ad-ivg">${invStacks()}</div>` : '<div class="iv-empty">empty</div>'}</div>
+        <div class="ad-sec"><h4>Coin trace ${adm.led && !adm.led.none ? `<small>since ${new Date(adm.led.since).toLocaleDateString('nl-NL')}</small>` : ''}</h4>${ledgerHtml()}</div>
         <div class="ad-sec"><h4>Give / take</h4>
         <div class="ad-rows">
           <div class="ad-r"><label>Coins</label><input type="number" id="ad-coins" value="1000" min="1"><button class="buy" data-ad="coins">Give</button><button data-ad="coins-">Take</button></div>
@@ -8798,12 +8909,14 @@
           <div class="ad-r"><label>Skin</label><select id="ad-skin">${opt(skins)}</select><button class="buy" data-ad="skin">Give</button><button data-ad="unskin">Take</button></div>
           <div class="ad-r"><label>Pass</label>${p.pass && p.pass.owned ? '<button data-ad="unpass">Take pass</button>' : '<button class="buy" data-ad="pass">Give pass</button>'}<input type="number" id="ad-xp" value="1000"><button data-ad="xp">+ XP</button></div>
           <div class="ad-r"><label>Skins</label>${p.noSkins ? '<button class="buy" data-ad="noskins-on">Turn skins on</button><span style="font-size:11.5px;color:#dc2626;margin-left:6px">off for this person</span>' : '<button data-ad="noskins-off">Turn skins off</button><span style="font-size:11.5px;color:#64748b;margin-left:6px">on</span>'}</div>
+          <div class="ad-r"><label>Always skins</label>${p.skinsOn ? '<button class="buy" data-ad="skinson-off">Back to normal</button><span style="font-size:11.5px;color:#16a34a;margin-left:6px">skins on for them, also when off for everyone</span>' : '<button data-ad="skinson-on">Skins always on</button><span style="font-size:11.5px;color:#64748b;margin-left:6px">follows the everyone switch</span>'}</div>
+          <div class="ad-r"><label>Trade PIN</label>${adm.pin ? '<button data-ad="pinreset">Remove PIN</button><span style="font-size:11.5px;color:#64748b;margin-left:6px">has one · remove = they make a new one</span>' : '<span style="font-size:11.5px;color:#64748b">none yet</span>'}</div>
           <div class="ad-r"><label>Effects</label><button data-ad="clear">Unfreeze</button><input type="number" id="ad-bm" value="30"><button data-ad="boost">Boost min</button></div>
           <div class="ad-r"><label>Message</label><button data-ad-msg>📩 Send them a message</button></div>
         </div></div>`;
       const fl = adm.flags || {};
       const flagSw = (k, t) => `<label class="ad-flag"><input type="checkbox" data-adf="${k}" ${fl[k] === false ? '' : 'checked'} ${adm.flags ? '' : 'disabled'}>${t}</label>`;
-      ov.innerHTML = `<div class="lb-panel sh-panel ad-panel"><div class="sh-top"><h2>Admin</h2><div class="ad-flags"><span>everyone</span>${flagSw('cardColor', 'Product colors')}${flagSw('skins', 'Skins')}</div><span class="cb-auto-sp" style="flex:1"></span><button class="lb-gear" data-ad-ev title="Event: x coins / x drops / x pass XP for everyone">🎉</button><button class="lb-gear" data-ad-own title="Who has which skin">🎨</button><button class="lb-gear" data-ad-ann title="Announcement: a text for everyone or one person">📢</button><button class="lb-gear" data-ad-hook title="Discord: logs + end of shift report">🔔</button><button class="lb-gear" data-ad-log title="last 50 actions">📜</button><button class="sh-x" data-adx>✕</button></div>
+      ov.innerHTML = `<div class="lb-panel sh-panel ad-panel"><div class="sh-top"><h2>Admin</h2><div class="ad-flags"><span>everyone</span>${flagSw('cardColor', 'Product colors')}${flagSw('skins', 'Skins')}</div><span class="cb-auto-sp" style="flex:1"></span><button class="lb-gear" data-ad-ev title="Event: x coins / x drops / x pass XP for everyone">🎉</button><button class="lb-gear" data-ad-own title="Who has which skin">🎨</button><button class="lb-gear" data-ad-reset title="Great reset (coins, skins, crates, items, pass → 0 for everyone)">♻️</button><button class="lb-gear" data-ad-ann title="Announcement: a text for everyone or one person">📢</button><button class="lb-gear" data-ad-hook title="Discord: logs + end of shift report">🔔</button><button class="lb-gear" data-ad-log title="last 50 actions">📜</button><button class="sh-x" data-adx>✕</button></div>
         ${adm.needKey ? `<div class="ad-goal"><label>Admin key</label><input type="password" id="ad-key" placeholder="ADMIN_KEY from Cloudflare" style="width:260px" autocomplete="off"><button class="buy" data-adkey>Save on this PC</button></div>` : ''}
         ${adm.note ? `<div class="sh-note">${escHtml(adm.note)}</div>` : ''}
         <div class="ad-goal"><label>Shift goal</label><span>start</span><input type="time" id="ad-gf" value="${(adm.goal && adm.goal.from) || '18:00'}"><input type="number" id="ad-gs" min="0" placeholder="auto" title="open picklists at the start time (empty = counted by itself)" value="${adm.goal && adm.goal.start ? adm.goal.start : ''}"><span>→</span><input type="number" id="ad-gt" min="1" placeholder="goal" value="${adm.goal ? adm.goal.target : ''}" title="max open picklists at the end time"><span>at</span><input type="time" id="ad-gz" value="${(adm.goal && adm.goal.to) || '23:00'}"><button class="buy" data-adg="save">Set</button>${adm.goal ? '<button data-adg="off">Off</button>' : '<small>no goal = no bar</small>'}</div>
@@ -8821,6 +8934,9 @@
           <div class="ad-r"><label>Admin</label><input id="ad-hadm" placeholder="Discord webhook URL for Shift+9 actions (empty = Logs)" value="${escHtml((adm.hooks || {}).admin || '')}"><button data-adh="test-admin">Test</button></div>
           <div class="ad-r"><label>Game</label><input id="ad-hgame" placeholder="Discord webhook URL for every trade + skin crate spin (empty = Admin, else Logs)" value="${escHtml((adm.hooks || {}).game || '')}"><button data-adh="test-game">Test</button></div>
           <div class="ad-r"><label></label><button class="buy" data-adh="save">Save</button></div></div>` : ''}
+        ${adm.resetOpen ? `<div class="ad-reset"><div class="ad-r"><label><b class="h">Great reset</b></label><span class="ad-mut">coins, spent, skins, colors, crates, items, pass, effects, pity and the coin trace → 0 for <b>everyone</b>. Work stats, names, streaks, achievements, friends stay. A full copy is saved first (last 5 kept).</span></div>
+          <div class="ad-r"><label>Type RESET</label><input id="ad-rst" placeholder="RESET" autocomplete="off" style="width:120px"><button data-adrst style="background:#dc2626;border-color:#dc2626;color:#fff">Reset everything</button></div>
+          ${(adm.backups || []).length ? `<div class="ad-r"><label>Copies</label><span class="ad-mut">undo = put a copy back</span></div>${adm.backups.map((x) => `<div class="ad-r"><label></label><span>${new Date(x.at).toLocaleString('nl-NL')} · ${x.people} people</span><button data-adrestore="${escHtml(x.key)}">Put this copy back</button></div>`).join('')}` : ''}</div>` : ''}
         ${adm.ownOpen ? ownBox() : ''}
         ${adm.annOpen ? annBox() : ''}
         ${adm.log ? `<div class="ad-log">${adm.log.map((x) => `<div><span>${new Date(x.at).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>${escHtml(x.what.replace(/→ (\d+)$/, (m, id) => '→ ' + ((ppl.find((y) => y.id === id) || {}).name || '#' + id)))}${x.id && x.id !== '32247' && !/^admin/.test(x.what) ? ` · ${escHtml((ppl.find((y) => y.id === String(x.id)) || {}).name || '#' + x.id)}` : ''}</div>`).join('') || '–'}</div>` : ''}
@@ -8867,6 +8983,27 @@
       }));
       ov.querySelector('[data-ad-log]').onclick = async () => { if (adm.log) { adm.log = null; return showAdmin(); } const j = await adminPost('log', ''); adm.log = j.log || []; adm.note = j.err || ''; showAdmin(); };
       // events
+      ov.querySelector('[data-ad-reset]').onclick = async () => {
+        adm.resetOpen = !adm.resetOpen; showAdmin();
+        if (adm.resetOpen) { const j = await adminPost('backups', '').catch((e) => ({ err: e.message })); adm.backups = j.backups || []; showAdmin(); }
+      };
+      ov.querySelector('[data-adrst]')?.addEventListener('click', async (e) => {
+        const v = (ov.querySelector('#ad-rst') || {}).value || '';
+        if (v !== 'RESET') { adm.note = 'type RESET (capitals) first'; showAdmin(); return; }
+        if (!(e.currentTarget.dataset.sure && Date.now() - +e.currentTarget.dataset.sure < 4000)) { e.currentTarget.dataset.sure = Date.now(); e.currentTarget.textContent = 'Really? click again'; return; }
+        e.currentTarget.disabled = true;
+        const j = await adminPost('reset', '', { confirm: 'RESET' }).catch((er) => ({ err: er.message }));
+        adm.note = j.err || j.note; adm.backups = j.backups || adm.backups; adm.p = null; adm.led = null;
+        if (j.ok) { tot = null; loadTotals().then(() => showAdmin()); try { const pr = await (await fetch(`${URL_}/profile?id=${ME_ID}`, { credentials: 'omit', cache: 'no-store' })).json(); setProf(pr); } catch (_) {} }
+        showAdmin();
+      });
+      ov.querySelectorAll('[data-adrestore]').forEach((b) => (b.onclick = async () => {
+        if (!(b.dataset.sure && Date.now() - +b.dataset.sure < 4000)) { b.dataset.sure = Date.now(); b.textContent = 'Sure? click again'; return; }
+        b.disabled = true;
+        const j = await adminPost('restore', '', { key: b.dataset.adrestore }).catch((er) => ({ err: er.message }));
+        adm.note = j.err || j.note; tot = null; loadTotals().then(() => showAdmin());
+        showAdmin();
+      }));
       ov.querySelector('[data-ad-own]').onclick = async () => {
         adm.ownOpen = !adm.ownOpen; showAdmin();
         if (adm.ownOpen) { const j = await adminPost('owners', '').catch((e) => ({ err: e.message })); adm.owners = j.owners || {}; if (j.err) adm.note = j.err; showAdmin(); }
@@ -8933,9 +9070,15 @@
       const q = ov.querySelector('.ad-q');
       q.oninput = () => { adm.q = q.value; const v = low(q.value); ov.querySelectorAll('[data-adw]').forEach((b) => b.classList.toggle('hide', !!v && !b.dataset.n.includes(v))); };
       ov.querySelectorAll('[data-adw]').forEach((b) => (b.onclick = async () => {
-        adm.who = b.dataset.adw; adm.p = null; adm.note = '';
+        adm.who = b.dataset.adw; adm.p = null; adm.led = null; adm.note = '';
         showAdmin();
-        try { adm.p = await (await fetch(`${URL_}/profile?id=${adm.who}`, { credentials: 'omit', cache: 'no-store' })).json(); } catch (_) {}
+        const who0 = adm.who;
+        const [pp, lg] = await Promise.all([
+          fetch(`${URL_}/profile?id=${adm.who}`, { credentials: 'omit', cache: 'no-store' }).then((r) => r.json()).catch(() => null),
+          adminPost('ledger', adm.who).catch(() => ({})),
+        ]);
+        if (adm.who !== who0) return;
+        adm.p = pp; adm.led = (lg && lg.ledger) || { none: true }; adm.pin = !!(lg && lg.pin);
         showAdmin();
       }));
       const val = (id) => (ov.querySelector('#' + id) || {}).value;
@@ -8943,9 +9086,12 @@
         const k = b.dataset.ad;
         const body = k === 'coins' ? { n: +val('ad-coins') } : k === 'coins-' ? { n: -Math.abs(+val('ad-coins')) } : k === 'crate' || k === 'uncrate' ? { what: val('ad-tier'), n: +val('ad-cn') }
           : k === 'noskins-off' ? { on: true } : k === 'noskins-on' ? { on: false }
+          : k === 'skinson-on' ? { on: true } : k === 'skinson-off' ? { on: false }
           : k === 'item' || k === 'unitem' ? { what: val('ad-item'), n: +val('ad-in') } : k === 'skin' || k === 'unskin' ? { what: val('ad-skin') } : k === 'xp' ? { n: +val('ad-xp') } : k === 'boost' ? { n: +val('ad-bm') } : {};
         b.disabled = true;
-        const j = await adminPost(k === 'coins-' ? 'coins' : /^noskins/.test(k) ? 'noskins' : k, adm.who, body).catch((e) => ({ err: e.message }));
+        const j = await adminPost(k === 'coins-' ? 'coins' : /^noskins/.test(k) ? 'noskins' : /^skinson/.test(k) ? 'skinson' : k, adm.who, body).catch((e) => ({ err: e.message }));
+        if (k === 'pinreset' && j.ok) adm.pin = false;
+        if (j.ok) adminPost('ledger', adm.who).then((lg) => { if (lg && lg.ledger) { adm.led = lg.ledger; showAdmin(); } }).catch(() => {});
         if (j.profile) adm.p = j.profile;
         adm.note = j.err || '✓';
         if (adm.who === ME_ID && j.profile) setProf(j.profile);
@@ -8961,6 +9107,15 @@
       adminPost('goal', '').then((j) => { if (!j.err) { adm.goal = j.goal; if (document.getElementById('pq-adm-ov')) showAdmin(); } }).catch(() => {});
       if (!tot || Date.now() - tot.at > 60000) loadTotals().then(() => { if (document.getElementById('pq-adm-ov')) showAdmin(); });
     }
+    addStyle('pq-pin-style', `
+      #pq-pin{position:fixed;inset:0;z-index:2147483006;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.5);backdrop-filter:blur(3px)}
+      #pq-pin .pk{width:min(320px,calc(100vw - 32px));background:#fff;color:#0f172a;border-radius:14px;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,.35);font:500 13px system-ui,sans-serif}
+      html.pq-dark #pq-pin .pk{background:#111827;color:#f1f5f9}
+      #pq-pin b{display:block;font-size:15px} #pq-pin p{margin:4px 0 10px;color:#64748b;font-size:12px}
+      #pq-pin input{width:100%;box-sizing:border-box;padding:9px 11px;margin-bottom:6px;border-radius:9px;border:1px solid #cbd5e1;font:700 18px system-ui,sans-serif;letter-spacing:.3em;text-align:center;background:transparent;color:inherit;outline:none}
+      #pq-pin .er{min-height:16px;color:#e11d48;font-size:12px}
+      #pq-pin .bt{display:flex;justify-content:flex-end;gap:8px;margin-top:8px} #pq-pin button{font:700 12.5px system-ui,sans-serif;padding:7px 14px;border-radius:8px;border:1px solid #cbd5e1;background:transparent;color:inherit;cursor:pointer} #pq-pin .ok{background:#6366f1;border-color:#6366f1;color:#fff}
+    `);
     addStyle('pq-adm-style', `
       .ad-panel{width:min(820px,100%) !important}
       .ad-flags{display:flex;align-items:center;gap:10px;margin-left:14px;padding:5px 12px;border-radius:999px;border:1px solid var(--line);background:var(--soft);font:600 12px system-ui,sans-serif}
@@ -8984,6 +9139,12 @@
       .ad-tags span{padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:var(--soft);font:600 11.5px system-ui,sans-serif;color:var(--mut)}
       .ad-tags .bad{color:#e11d48} .ad-tags .good{color:#059669}
       .ad-rows{display:flex;flex-direction:column;gap:8px}
+      .ad-led table{width:100%;border-collapse:collapse;font-size:12px} .ad-led th{text-align:left;color:var(--mut);font-weight:600;padding:3px 6px;border-bottom:1px solid var(--line)} .ad-led td{padding:3px 6px;border-bottom:1px solid var(--line)}
+      .ad-led .n{text-align:right;font-variant-numeric:tabular-nums} .ad-led .good{color:#16a34a} .ad-led .bad{color:#dc2626} .ad-led .mut{color:var(--mut)} .ad-led tr.tot td{border-bottom:0;font-weight:700}
+      .ad-led details{margin-top:6px;font-size:12px} .ad-led summary{cursor:pointer;color:var(--mut)}
+      .ad-ledlog{max-height:220px;overflow:auto;margin-top:4px} .ad-ledlog div{display:grid;grid-template-columns:92px 1fr 70px 80px;gap:6px;padding:2px 0;border-bottom:1px solid var(--line)} .ad-ledlog b{text-align:right} .ad-ledlog i{font-style:normal}
+      .ad-reset{border:1px solid #fecaca;background:color-mix(in srgb,#ef4444 6%,transparent);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+      .ad-reset b.h{color:#dc2626}
       .ad-card{background:var(--soft);border-radius:10px;padding:10px 12px;margin-bottom:10px}
       .ad-sec{margin:0 0 12px} .ad-sec h4{margin:0 0 6px;font:800 11.5px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)} .ad-sec h4 small{font-weight:600;margin-left:4px;color:var(--mut);opacity:.75}
       .ad-skg{display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:6px;max-height:260px;overflow:auto;padding:2px}
@@ -9052,7 +9213,7 @@
    * ========================================================================= */
   //  This file is public, so only a salted PBKDF2 hash is here, never the password. Unlocked = 15 min in this tab.
   //  It's a lock on the screen: the worker itself is guarded by ADMIN_KEY, GitHub by the token.
-  const LOCK = { salt: '7213dfd117f3808a19c087759fe278d9', hash: '7e46f5e623497f130994037d3d0d18f8ec61e6e610ad2a4d36fd727aaac85ab1', iter: 250000, key: 'pqsuite_unlock_v2', min: 15 };
+  const LOCK = { salt: '6d261ec36f14ec7924711cec4be62632', hash: 'ccbebf95387a573d933607341910b7106a57cb9aa7b6ea5289c1b94849f2a52b', iter: 250000, key: 'pqsuite_unlock_v3', min: 15 };
   async function lockCheck(pw) {
     const hexb = (h) => new Uint8Array(h.match(/../g).map((x) => parseInt(x, 16)));
     const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
@@ -9060,8 +9221,8 @@
     return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, '0')).join('') === LOCK.hash;
   }
   function unlocked() { try { const t = +sessionStorage.getItem(LOCK.key); return !!t && Date.now() - t < LOCK.min * 60000; } catch (_) { return false; } }
-  function unlock(what) {
-    if (unlocked()) return Promise.resolve(true);
+  function unlock(what, always) {
+    if (!always && unlocked()) return Promise.resolve(true);
     if (document.getElementById('pq-lock')) return Promise.resolve(false);
     return new Promise((done) => {
       addStyle('pq-lock-style', `
@@ -10080,6 +10241,7 @@
     if (use('unpick')) safe('unpick', unpickAll);
     if (use('comboAlert')) safe('comboAlert', comboAlert);
     if (on('upsellHide')) safe('upsellHide', upsellHide); // for everyone, no team needed
+    safe('patchNotes', patchNotes); // for everyone
     if (use('replenish')) safe('replenish', replenish);
     if (can('beCounter')) safe('tagPills', tagPills);
     if (use('shiftTools')) safe('shiftTools', shiftTools);

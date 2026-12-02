@@ -77,13 +77,76 @@ async function batchList(env, status) {
   return out;
 }
 
+const r3 = (x) => Math.round(x * 1000) / 1000;
 export class Game extends DurableObject {
-  async load() { return (await this.ctx.storage.get('state')) || newState(); }
+  // every state load remembers everyone's coins, so the save after it can write down who got / spent what and why (coin trace)
+  async load() {
+    const st = (await this.ctx.storage.get('state')) || newState();
+    const snap = {};
+    for (const [id, a] of Object.entries(st.acct || {})) snap[id] = [+a.coins || 0, +a.spent || 0];
+    (this._snaps = this._snaps || new WeakMap()).set(st, snap);
+    return st;
+  }
+  async save(st, cat, note = '') {
+    const snap = (this._snaps && this._snaps.get(st)) || null;
+    await this.ctx.storage.put('state', st);
+    if (!snap) return;
+    const now = Date.now();
+    for (const [id, a] of Object.entries(st.acct || {})) {
+      const [c0, s0] = snap[id] || [0, 0], dIn = r3((+a.coins || 0) - c0), dOut = r3((+a.spent || 0) - s0);
+      if (!dIn && !dOut) continue;
+      const k = `led:${id}`, L = (await this.ctx.storage.get(k)) || { since: now, open: r3(c0 - s0), tot: {}, log: [] };
+      const T = (L.tot[cat] = L.tot[cat] || { in: 0, out: 0, n: 0 });
+      // a negative coins change (old style take) counts as out
+      if (dIn > 0) T.in = r3(T.in + dIn); else if (dIn < 0) T.out = r3(T.out - dIn);
+      if (dOut > 0) T.out = r3(T.out + dOut); else if (dOut < 0) T.in = r3(T.in - dOut);
+      T.n++;
+      L.log.push([now, cat, r3(dIn - dOut), r3((+a.coins || 0) - (+a.spent || 0)), String(note || '').slice(0, 80)]);
+      if (L.log.length > 400) L.log = L.log.slice(-400);
+      await this.ctx.storage.put(k, L);
+    }
+  }
+  async ledger(id) { return (await this.ctx.storage.get(`led:${id}`)) || null; }
+  // the great reset: coins, skins, colors, crates, items, pass, effects, pity → 0 for everyone (work stats, names,
+  // streaks, achievements, friends stay). A full copy is kept first so it can be undone.
+  async resetOp(op, b) {
+    const list = (await this.ctx.storage.get('backups')) || [];
+    if (op === 'backups') return { ok: true, backups: list };
+    if (op === 'restore') {
+      const key = String(b.key || ''), bk = list.find((x) => x.key === key);
+      if (!bk) return { err: 'no such backup' };
+      const st = await this.ctx.storage.get(key);
+      if (!st) return { err: 'backup is empty' };
+      await this.ctx.storage.put('state', st);
+      return { ok: true, note: `restored the copy of ${new Date(bk.at).toISOString()}` };
+    }
+    if (String(b.confirm || '') !== 'RESET') return { err: 'type RESET to confirm' };
+    const st = await this.load(), now = Date.now(), key = `backup:${now}`;
+    await this.ctx.storage.put(key, st);
+    list.unshift({ key, at: now, people: Object.keys(st.acct).length });
+    for (const old of list.splice(5)) await this.ctx.storage.delete(old.key); // keep the last 5 copies
+    await this.ctx.storage.put('backups', list);
+    let n = 0;
+    for (const a of Object.values(st.acct)) {
+      n++;
+      Object.assign(a, { coins: 0, spent: 0, owned: [], skin: null, color: null, inv: [], stolen: null, fx: null, fxOwned: [], pass: null,
+        boostUntil: 0, skinOffUntil: 0, shieldUntil: 0, frozenUntil: 0, dry: 0, dryAny: 0, cdry: 0, opened: 0, found: 0, crates: 0 });
+    }
+    st.trades = {};
+    (st.log = st.log || []).push({ at: now, what: `admin RESET: coins, skins, crates, items, pass of ${n} people → 0 (copy ${key})` });
+    await this.ctx.storage.put('state', st);
+    // the coin trace starts over too
+    const keys = await this.ctx.storage.list({ prefix: 'led:' });
+    const ks = [...keys.keys()];
+    for (let i = 0; i < ks.length; i += 100) await this.ctx.storage.delete(ks.slice(i, i + 100));
+    await this.adminDiscord(st, [st.log[st.log.length - 1]]).catch(() => {});
+    return { ok: true, note: `reset ${n} people · copy saved (${key})`, backups: list };
+  }
   async tick(rows, wh, proxies, whs = [], main = '') {
     const st = await this.load();
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const board = tick(st, rows, { now: Date.now(), min: 15, today: amsNow().slice(0, 10), proxies, wh, whs, main, rnd });
-    await this.ctx.storage.put('state', st);
+    await this.save(st, 'packing', 'closed picklists · quests · streak · king · drops');
     await this.ensureAlarm();
     return board;
   }
@@ -124,7 +187,7 @@ export class Game extends DurableObject {
     const st = await this.load();
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const b = pickTick(st, batches, { now: Date.now(), today: amsNow().slice(0, 10), proxies, main: st.mainWh || '', rnd });
-    await this.ctx.storage.put('state', st);
+    await this.save(st, 'picking', 'pick points · batch drops');
     return b;
   }
   // picks = completed batches today (points, coins) + live picking (last 15 min, idle) per person
@@ -347,7 +410,7 @@ export class Game extends DurableObject {
     const st = await this.load();
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const res = kind === 'open' ? openDrop(st, id, uid, Date.now(), rnd) : useItem(st, id, uid, target, Date.now());
-    if (res.ok) await this.ctx.storage.put('state', st);
+    if (res.ok) await this.save(st, kind === 'open' ? 'crate open' : 'item', kind === 'open' ? res.tier : '');
     return { ...res, profile: profile(st, id, amsNow().slice(0, 10)) };
   }
   // open up to 10 crates in one go (one save)
@@ -356,14 +419,45 @@ export class Game extends DurableObject {
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const now = Date.now(), all = [];
     for (const uid of [...new Set(uids)].slice(0, 10)) { const r = openDrop(st, id, uid, now, rnd); if (r.ok) all.push({ uid, tier: r.tier, got: r.got }); }
-    if (all.length) await this.ctx.storage.put('state', st);
+    if (all.length) await this.save(st, 'crate open', `${all.length} at once`);
     return all.length ? { ok: true, all, profile: profile(st, id, amsNow().slice(0, 10)) } : { err: 'no such crates', profile: profile(st, id, amsNow().slice(0, 10)) };
   }
+  // trade PIN: set once (first trade), asked when you send / accept a trade and when you say OK. 5 wrong = 15 min locked
+  async pinCheck(id, b) {
+    const k = `pin:${id}`, P = await this.ctx.storage.get(k);
+    const hash = async (salt, pin) => {
+      const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(pin)), 'PBKDF2', false, ['deriveBits']);
+      const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 60000 }, key, 256);
+      return [...new Uint8Array(bits)].map((x) => x.toString(16).padStart(2, '0')).join('');
+    };
+    const pin = String(b.pin || '');
+    if (!P) {
+      if (!b.pinNew) return { needPin: 'set', err: 'make a trade PIN first' };
+      if (!/^\d{4,6}$/.test(String(b.pinNew))) return { needPin: 'set', err: 'PIN = 4 to 6 numbers' };
+      const salt = [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(16).padStart(2, '0')).join('');
+      await this.ctx.storage.put(k, { salt, hash: await hash(salt, b.pinNew), at: Date.now(), fails: 0, lock: 0 });
+      return { ok: true };
+    }
+    if (P.lock > Date.now()) return { needPin: 'enter', err: `too many wrong PINs · try again in ${Math.ceil((P.lock - Date.now()) / 60000)} min` };
+    if (!pin) return { needPin: 'enter', err: 'trade PIN needed' };
+    if ((await hash(P.salt, pin)) !== P.hash) {
+      P.fails = (P.fails || 0) + 1;
+      if (P.fails >= 5) { P.lock = Date.now() + 15 * 60000; P.fails = 0; }
+      await this.ctx.storage.put(k, P);
+      return { needPin: 'enter', err: P.lock > Date.now() ? 'wrong PIN · locked for 15 min' : `wrong PIN · ${5 - P.fails} tries left` };
+    }
+    if (P.fails) { P.fails = 0; await this.ctx.storage.put(k, P); }
+    return { ok: true };
+  }
   async trade(id, op, b) {
+    if (['request', 'accept', 'ok'].includes(op)) {
+      const pc = await this.pinCheck(String(id), b);
+      if (!pc.ok) return { ...pc, trades: tradesFor(await this.load(), String(id), Date.now()) };
+    }
     const st = await this.load();
     const before = new Set(Object.values(st.trades || {}).filter((t) => t.status === 'done').map((t) => t.id));
     const res = tradeOp(st, id, op, b, Date.now());
-    await this.ctx.storage.put('state', st);
+    await this.save(st, 'trade', op);
     // finished trades → Discord (game webhook, else admin, else logs)
     const done = Object.values(st.trades || {}).filter((t) => t.status === 'done' && !before.has(t.id));
     if (done.length) await this.gameDiscord(done.map((t) => ({ kind: 'trade', t }))).catch((e) => console.log('trade discord', e.message));
@@ -373,10 +467,13 @@ export class Game extends DurableObject {
     const st = await this.load();
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const res = buyPass(st, id, Date.now(), amsNow().slice(0, 10), rnd);
-    if (res.ok) await this.ctx.storage.put('state', st);
+    if (res.ok) await this.save(st, 'pass');
     return { ...res, profile: profile(st, id, amsNow().slice(0, 10)) };
   }
   async admin(op, target, b) {
+    if (op === 'ledger') return { ok: true, ledger: await this.ledger(String(target)), pin: !!(await this.ctx.storage.get(`pin:${target}`)) };
+    if (op === 'pinreset') { await this.ctx.storage.delete(`pin:${target}`); return { ok: true, note: 'trade PIN removed · they make a new one at their next trade' }; }
+    if (op === 'reset' || op === 'restore' || op === 'backups') return this.resetOp(op, b);
     const st = await this.load();
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const logBefore = new Set(st.log || []);
@@ -384,7 +481,7 @@ export class Game extends DurableObject {
     // every new admin line → Discord right away (Admin webhook, else the Logs one)
     const fresh = (st.log || []).filter((x) => !logBefore.has(x) && /^admin/.test(x.what || ''));
     if (res.ok && fresh.length) await this.adminDiscord(st, fresh, op === 'announce' ? b : null).catch((e) => console.log('admin discord', e.message));
-    if (res.ok && op !== 'look' && op !== 'log' && op !== 'anns' && !(op === 'flags' && !b.flags) && !(op === 'hooks' && !b.hooks) && !(op === 'goal' && !b.goal)) await this.ctx.storage.put('state', st);
+    if (res.ok && op !== 'look' && op !== 'log' && op !== 'anns' && !(op === 'flags' && !b.flags) && !(op === 'hooks' && !b.hooks) && !(op === 'goal' && !b.goal)) await this.save(st, 'admin', op);
     if (op === 'hooks' && b.test) {
       const which = b.test === 'report' ? 'report' : b.test === 'admin' ? 'admin' : b.test === 'game' ? 'game' : 'log';
       const url = (st.hooks || {})[which];
@@ -487,7 +584,7 @@ export class Game extends DurableObject {
   // v = the script version asking (392 = 3.92). The daily login reward starts with 3.92 (older scripts can't show it).
   async profile(id, v = 0) {
     const st = await this.load(), today = amsNow().slice(0, 10), now = Date.now();
-    if (v >= 392 && dailyLogin(st, id, today, now, () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296)) await this.ctx.storage.put('state', st);
+    if (v >= 392 && dailyLogin(st, id, today, now, () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296)) await this.save(st, 'daily login');
     return profile(st, id, today, now, v);
   }
   // shipment error: half the points for the packer. Checks in Picqer (read only) that the picklist is real, open, ours, and has the error comment.
@@ -503,7 +600,7 @@ export class Game extends DurableObject {
     const st = await this.load();
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const res = errPoints(st, id, { idpicklist: pl.idpicklist, products: (pl.products || []).map((x) => ({ productcode: x.productcode, has_parts: !!x.has_parts })) }, { now: Date.now(), today: amsNow().slice(0, 10), wh: w ? w.id : '', proxies: proxiesOf(env), rnd });
-    if (res.ok) await this.ctx.storage.put('state', st);
+    if (res.ok) await this.save(st, 'shipment error', String(plId));
     return res;
   }
   async friend(id, op, to) {
@@ -530,7 +627,7 @@ export class Game extends DurableObject {
     const st = await this.load();
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
     const res = kind === 'grant' ? grant(st, id, skin) : kind === 'crate' ? crate(st, id, rnd) : kind === 'buy' ? buy(st, id, skin, amsNow().slice(0, 10)) : kind === 'fx' ? fxOp(st, id, skin) : kind === 'color' ? paint(st, id, skin) : equip(st, id, skin);
-    if (res.ok) await this.ctx.storage.put('state', st);
+    if (res.ok) await this.save(st, kind === 'crate' ? 'skin crate' : kind === 'buy' ? 'shop' : kind, skin || '');
     if (res.ok && kind === 'crate') await this.gameDiscord([{ kind: 'spin', id: String(id), res }]).catch((e) => console.log('spin discord', e.message));
     return { ...res, profile: profile(st, id, amsNow().slice(0, 10), Date.now(), 392) };
   }
