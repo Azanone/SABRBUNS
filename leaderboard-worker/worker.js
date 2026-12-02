@@ -335,7 +335,9 @@ export class Game extends DurableObject {
   }
   async live() {
     const env = this.env, now = Date.now();
-    const open = (await batchList(env, 'open')).filter((b) => b.status === 'open' && b.assigned_to);
+    const rawOpen = await batchList(env, 'open');
+    await this.btTrack(rawOpen, now).catch((e) => console.log('btrack', e.message));
+    const open = rawOpen.filter((b) => b.status === 'open' && b.assigned_to);
     const due = liveDue(await this.ctx.storage.get('live'), open, now, 40);
     // batch study: the followed batches are read every cycle (15 s), also when they are quiet
     const S = await this.studyLoad(false);
@@ -386,6 +388,77 @@ export class Game extends DurableObject {
     const keys = Object.entries(put);
     for (let i = 0; i < keys.length; i += 100) await this.ctx.storage.put(Object.fromEntries(keys.slice(i, i + 100)));
     await this.ctx.storage.put('study', meta);
+  }
+  // ---------- batch log: every batch from the moment it shows up, who it was given to and every change ----------
+  // (Picqer's API has no "made by": that comes from the PCs (/bmade, the suite on the PC that made it) or else
+  // the first person it was given to). Kept per day, today + yesterday. Only reads Picqer.
+  async btTrack(raw, now) {
+    const day = amsNow(now).slice(0, 10), k = `bt:${day}`;
+    const T = (await this.ctx.storage.get(k)) || { b: {} };
+    const L = (await this.ctx.storage.get('live')) || { b: {} };
+    let dirty = false;
+    const whoOf = (b) => { const a = b.assigned_to; return a && typeof a === 'object' ? String(a.iduser ?? '') || null : a != null ? String(a) : null; };
+    const alerts = [];
+    for (const b of raw) {
+      const id = String(b.idpicklist_batch), who = whoOf(b);
+      let r = T.b[id];
+      if (!r) {
+        // only batches made today (older ones that are still open are not "new")
+        const made = Date.parse(String(b.created_at || '').replace(' ', 'T')) || now;
+        if (amsNow(made).slice(0, 10) !== day) continue;
+        r = T.b[id] = { nr: String(b.picklist_batchid || id), title: String(b.title || b.display_title || '').slice(0, 60), wh: String(b.idwarehouse || ''), made, seen: now, n: +b.total_picklists || 0, a: [[now, who]] };
+        dirty = true;
+        continue;
+      }
+      if (+b.total_picklists && r.n !== +b.total_picklists) { r.n = +b.total_picklists; dirty = true; }
+      const last = r.a[r.a.length - 1][1];
+      if (last !== who) {
+        r.a.push([now, who]); dirty = true;
+        if (r.a.length > 20) r.a = r.a.slice(-20);
+        // given back without picking anything, soon after getting it
+        const got = [...r.a].reverse().find((x, i) => i > 0 && x[1] === last);
+        const items = ((L.b || {})[id] || {}).items || 0;
+        if (last && !who && !items && got && now - got[0] < 30 * 60000) { r.flag = { by: last, at: now, mins: Math.round((now - got[0]) / 60000) }; alerts.push({ id, r, by: last }); }
+      }
+    }
+    if (dirty) {
+      const ids = Object.keys(T.b);
+      if (ids.length > 800) for (const id of ids.sort((x, y) => T.b[x].seen - T.b[y].seen).slice(0, ids.length - 800)) delete T.b[id];
+      await this.ctx.storage.put(k, T);
+    }
+    if (alerts.length) {
+      const st = await this.load();
+      const url = (st.hooks || {}).game || (st.hooks || {}).admin || (st.hooks || {}).log;
+      if (url) {
+        const nm = await this.userNames().catch(() => ({}));
+        await discord(url, alerts.map((x) => `🚩 \`${amsNow(now).slice(11, 16)}\` **${nm[x.by] || '#' + x.by}** gave back batch **${x.r.nr}** (${x.r.title || 'no title'}, ${x.r.n} picklists) after ${x.r.flag.mins} min without picking anything${x.r.by ? ` · made by ${nm[x.r.by] || '#' + x.r.by}` : ''}`).join('\n')).catch(() => {});
+      }
+    }
+  }
+  // a PC says: I made this batch / I (un)assigned it
+  async btReport(id, by, how) {
+    const day = amsNow().slice(0, 10), k = `bt:${day}`, T = (await this.ctx.storage.get(k)) || { b: {} };
+    const now = Date.now();
+    const r = T.b[String(id)] = T.b[String(id)] || { nr: String(id), title: '', wh: '', made: now, seen: now, n: 0, a: [] };
+    if (how === 'made' && !r.by) r.by = String(by);
+    (r.ev = r.ev || []).push([now, String(by), String(how).slice(0, 12)]);
+    if (r.ev.length > 20) r.ev = r.ev.slice(-20);
+    await this.ctx.storage.put(k, T);
+    return { ok: true };
+  }
+  async btView() {
+    const today = amsNow().slice(0, 10), y = amsNow(Date.now() - 86400000).slice(0, 10);
+    const [A, B] = [await this.ctx.storage.get(`bt:${today}`), await this.ctx.storage.get(`bt:${y}`)];
+    const nm = await this.userNames().catch(() => ({}));
+    const wn = Object.fromEntries((await warehouses(this.env).catch(() => [])).filter(Boolean).map((w) => [w.id, w.name]));
+    const rows = [];
+    for (const T of [A, B]) for (const [id, r] of Object.entries((T && T.b) || {})) {
+      const first = (r.a.find((x) => x[1]) || [])[1] || null;
+      rows.push({ id, ...r, whName: wn[r.wh] || '', made_by: r.by || null, made_byName: r.by ? nm[r.by] || '#' + r.by : null, first, firstName: first ? nm[first] || '#' + first : null,
+        a: r.a.map(([t, u]) => [t, u, u ? nm[u] || '#' + u : null]), ev: (r.ev || []).map(([t, u, h]) => [t, u, nm[u] || '#' + u, h]), flagName: r.flag ? nm[r.flag.by] || '#' + r.flag.by : null });
+    }
+    rows.sort((a, b) => b.made - a.made);
+    return { rows: rows.slice(0, 600) };
   }
   // batch study (Shift+9 starts it, shift leaders look at it): only reads Picqer
   async study() {
@@ -740,6 +813,8 @@ export default {
       if (url.pathname === '/be') return json(await game(env).be());
       if (url.pathname === '/shift') return json(await game(env).shift());
       if (url.pathname === '/study') return json(await game(env).study());
+      if (url.pathname === '/blog') return json(await game(env).btView());
+      if (url.pathname === '/bmade' && req.method === 'POST') { const b = await req.json().catch(() => ({})); if (!/^\d+$/.test(String(b.id || '')) || !/^\d+$/.test(String(b.by || ''))) return json({ err: 'id + by needed' }, 400); return json(await game(env).btReport(String(b.id), String(b.by), String(b.how || 'made'))); }
       if (url.pathname === '/err' && req.method === 'POST') {
         const b = await req.json().catch(() => ({}));
         if (!/^\d+$/.test(String(b.id || '')) || !/^\d+$/.test(String(b.picklist || ''))) return json({ err: 'id and picklist needed' }, 400);

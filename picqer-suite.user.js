@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.10
+// @version      4.11
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -16,6 +16,31 @@
   'use strict';
   // the hidden frame that reads the Batch maken page for the BATCHES / FEDEX pills: no suite in there
   try { if (window.top !== window && window.name === 'pq-presets') return; } catch (_) {}
+  // batch log: this PC made a batch / (un)assigned one → remember it, the suite tells the worker a moment later
+  try {
+    const q = (how, id) => { try { const a = JSON.parse(sessionStorage.getItem('pq_bt_q') || '[]'); a.push([how, String(id), Date.now()]); sessionStorage.setItem('pq_bt_q', JSON.stringify(a.slice(-30))); } catch (_) {} };
+    const look = (method, url, text) => {
+      if (!/post|put/i.test(method || '')) return;
+      const u = String(url || '');
+      const asg = u.match(/\/picklists\/batches\/(\d+)\/(un)?assign/);
+      if (asg) return q(asg[2] ? 'unassign' : 'assign', asg[1]);
+      if (!/\/picklists\/batches(\/start[^?]*)?\/?(\?|$)/.test(u)) return;
+      try { const j = JSON.parse(text || 'null'); const one = Array.isArray(j) ? j : [j]; for (const b of one) if (b && b.idpicklist_batch) q('made', b.idpicklist_batch); } catch (_) {}
+    };
+    const F0 = window.fetch;
+    window.fetch = function (input, init) {
+      const p = F0.apply(this, arguments);
+      try {
+        const url = typeof input === 'string' ? input : (input && input.url) || '';
+        const m = String((init && init.method) || (input && input.method) || 'GET');
+        if (/post|put/i.test(m) && /\/picklists\/batches/.test(url)) p.then((r) => r.clone().text().then((t) => look(m, url, t))).catch(() => {});
+      } catch (_) {}
+      return p;
+    };
+    const XO0 = XMLHttpRequest.prototype.open, XS0 = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (m, u) { this.__pqBt = /\/picklists\/batches/.test(String(u)) && /post|put/i.test(m) ? [m, String(u)] : null; return XO0.apply(this, arguments); };
+    XMLHttpRequest.prototype.send = function () { if (this.__pqBt) { const [m, u] = this.__pqBt; this.addEventListener('load', () => { try { look(m, u, this.responseType && this.responseType !== 'text' ? JSON.stringify(this.response) : this.responseText); } catch (_) {} }); } return XS0.apply(this, arguments); };
+  } catch (_) {}
   // Batch maken page: keep the JSON answers Picqer's own page gets, so the BATCHES / FEDEX pills can learn where the numbers come from
   if (location.pathname === '/picklists/batches/start') {
     const keep = (url, text) => { try { if (!text || text.length > 2e6 || !/^[\s]*[[{]/.test(text)) return; (window.__pqJson = window.__pqJson || []).push({ url: String(url), text }); if (window.__pqJson.length > 40) window.__pqJson.shift(); } catch (_) {} };
@@ -76,7 +101,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.10';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.11';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -1532,6 +1557,23 @@
       }
       return null;
     }
+    // no list drawn yet: find the preset names in JSON inside the HTML and take the number that sits next to them
+    function guessJson(doc) {
+      const want = new Set([...(C.multiPresets || ['H1 > België > M', 'H1 > NL/BUI > M']), ...(C.fedexPresets || ['FedEx > M', 'FedEx > S'])].map(normName));
+      for (const t of jsonBlobs(doc)) {
+        const j = parseJ(t);
+        if (!j) continue;
+        const hits = findNamed(j, want), hn = Object.keys(hits);
+        if (hn.length < 2) continue;
+        const keys = {};
+        for (const n of hn) for (const [k, v] of Object.entries(hits[n].o)) if (numOf(v) != null && !/^id|_id$|^id_|sort|order|position/i.test(k)) keys[k] = (keys[k] || 0) + 1;
+        const best = Object.entries(keys).sort((a, b) => b[1] - a[1] || (/count|picklist|open|amount|total/i.test(b[0]) ? 1 : 0) - (/count|picklist|open|amount|total/i.test(a[0]) ? 1 : 0))[0];
+        if (!best) continue;
+        const src = { url: location.origin + SURL, html: true, nameKey: hits[hn[0]].nameKey, countKey: best[0], at: Date.now(), guessed: true };
+        return { src, p: countsFrom(j, src) };
+      }
+      return null;
+    }
     async function viaSource(src) {
       const r = await fetch(src.url, { credentials: 'same-origin', cache: 'no-store', headers: src.html ? {} : { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
       if (!r.ok || /\/login/.test(r.url)) throw new Error(`HTTP ${r.status}`);
@@ -1569,7 +1611,6 @@
       if (!force && c && Date.now() - c.at < 58000) return c;
       if (Date.now() - lsGet(LS_PLOCK, 0) < 30000) return c;
       const dg0 = lsGet(LS_DIAG, null);
-      if (!force && dg0 && !dg0.ok && Date.now() - dg0.at < 5 * 60000) return c; // it failed: try again in 5 min, not every minute
       lsSet(LS_PLOCK, Date.now());
       const tried = [];
       try {
@@ -1577,10 +1618,14 @@
         // 1) the learned source (JSON url or JSON in the HTML)
         const src = lsGet(LS_SRC, null);
         if (src) { try { p = await viaSource(src); tried.push('source ' + Object.keys(p).length); } catch (e) { tried.push('source ' + e.message); } }
-        // 2) the page's HTML, in case Picqer puts the list in it
+        // 2) the page's HTML, in case Picqer puts the list in it (drawn rows, or JSON inside the HTML)
         if (!Object.keys(p).length) {
           const r = await fetch(SURL, { credentials: 'same-origin', cache: 'no-store' });
-          if (r.ok && !/\/login/.test(r.url)) p = parsePresets(new DOMParser().parseFromString(await r.text(), 'text/html'));
+          if (r.ok && !/\/login/.test(r.url)) {
+            const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+            p = parsePresets(doc);
+            if (!Object.keys(p).length) { const g = guessJson(doc); if (g) { p = g.p; lsSet(LS_SRC, g.src); tried.push('json in html'); } }
+          }
           tried.push('html ' + Object.keys(p).length);
         }
         // 3) the page in a hidden frame
@@ -1725,6 +1770,76 @@
       setInterval(() => { if (!document.hidden) ubTick(); }, 30000);
     }
 
+    // ---------- batch log: who made a batch, who gave it back (overview tags + Ctrl+Alt+B list) ----------
+    if (URL_) {
+      let blog = null, blogAt = 0;
+      const hm2 = (t) => new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+      async function blogLoad() { try { blog = await (await fetch(`${URL_}/blog`, { credentials: 'omit', cache: 'no-store' })).json(); blogAt = Date.now(); } catch (_) {} return blog; }
+      addStyle('pq-bt-style', `
+        .pq-bt{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;font:700 10px system-ui,sans-serif;background:#e0e7ff;color:#3730a3;vertical-align:middle;white-space:nowrap}
+        .pq-bt.flag{background:#fee2e2;color:#b91c1c} html.pq-dark .pq-bt{background:rgba(99,102,241,.2);color:#c7d2fe} html.pq-dark .pq-bt.flag{background:rgba(239,68,68,.2);color:#fecaca}
+        #pq-bl-ov{position:fixed;inset:0;z-index:100003;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow:auto;font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
+        #pq-bl{background:#fff;color:#0f172a;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.3);width:1000px;max-width:100%;padding:16px 18px}
+        html.pq-dark #pq-bl{background:#161a24;color:#e2e8f0}
+        #pq-bl h2{margin:0 0 4px;font-size:17px} #pq-bl .sub{color:#64748b;font-size:12px;margin-bottom:10px}
+        #pq-bl input{font:inherit;font-size:12px;padding:5px 9px;border:1px solid #cbd5e1;border-radius:6px;background:transparent;color:inherit;width:240px}
+        #pq-bl label{font-size:12px;margin-left:10px}
+        #pq-bl table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px} #pq-bl th{text-align:left;color:#64748b;font-weight:600;padding:5px 6px;border-bottom:1px solid #e2e8f0}
+        #pq-bl td{padding:5px 6px;border-bottom:1px solid #f1f5f9;vertical-align:top} html.pq-dark #pq-bl td,html.pq-dark #pq-bl th{border-color:rgba(255,255,255,.08)}
+        #pq-bl tr.flag td{background:rgba(239,68,68,.08)} #pq-bl .mut{color:#94a3b8} #pq-bl a{color:#6366f1;font-weight:700;text-decoration:none}`);
+      const madeTxt = (r) => r.made_byName ? `by ${r.made_byName}` : r.firstName ? `1st: ${r.firstName}` : '';
+      function blogTag() { // batches overview: a little tag next to each batch number
+        if (!/^\/picklists\/batches\/?$/.test(location.pathname) || !blog) return;
+        const by = new Map((blog.rows || []).map((r) => [r.id, r]));
+        for (const a of document.querySelectorAll('a[href*="/picklists/batches/"]')) {
+          if (a.closest('#pq-bl, #pq-st, .pq-lb-ov')) continue; // only Picqer's own table
+          const id = (a.getAttribute('href').match(/\/picklists\/batches\/(\d+)\/?$/) || [])[1];
+          const r = id && by.get(id);
+          if (!r) continue;
+          let t = a.parentNode.querySelector('.pq-bt');
+          const txt = r.flag ? `🚩 given back by ${r.flagName}` : madeTxt(r);
+          if (!txt) { t?.remove(); continue; }
+          if (!t) { t = document.createElement('span'); t.className = 'pq-bt'; a.after(t); }
+          if (t.textContent !== txt) t.textContent = txt;
+          t.classList.toggle('flag', !!r.flag);
+          t.title = `made ${hm2(r.made)}${r.made_byName ? ' by ' + r.made_byName : ' (made on a PC without the suite: first person it went to shown)'} · given to: ${r.a.map(([t2, , n]) => `${hm2(t2)} ${n || '— nobody'}`).join(' → ')}`;
+        }
+      }
+      if (/^\/picklists\/batches\/?$/.test(location.pathname)) {
+        blogLoad().then(blogTag);
+        setInterval(() => { if (!document.hidden) blogLoad().then(blogTag); }, 30000);
+        new MutationObserver(() => { clearTimeout(blogTag.t); blogTag.t = setTimeout(blogTag, 300); }).observe(document.body, { childList: true, subtree: true });
+      }
+      let blQ = '', blFlag = false;
+      function blRender() {
+        const box = document.getElementById('pq-bl');
+        if (!box) return;
+        const q = blQ.toLowerCase();
+        const rows = ((blog && blog.rows) || []).filter((r) => (!blFlag || r.flag) && (!q || [r.nr, r.title, r.made_byName, r.firstName, ...r.a.map((x) => x[2])].join(' ').toLowerCase().includes(q)));
+        box.innerHTML = `<div style="display:flex;align-items:flex-start;gap:10px"><div style="flex:1"><h2>🧾 Batch log</h2><div class="sub">every batch made today + yesterday · made by = the PC that made it (with the suite), else the first person it went to · 🚩 = given back without picking</div></div><button data-bl="x" style="font:inherit;padding:4px 10px;border:1px solid #cbd5e1;border-radius:6px;background:transparent;color:inherit;cursor:pointer">✕</button></div>
+          <input placeholder="search a name, batch, title…" value="${escHtml(blQ)}"><label><input type="checkbox" ${blFlag ? 'checked' : ''} data-bl="flag" style="width:auto"> only 🚩</label>
+          <table><tr><th>Batch</th><th>Made</th><th>Title</th><th>Picklists</th><th>Made by</th><th>Given to</th></tr>
+          ${rows.map((r) => `<tr class="${r.flag ? 'flag' : ''}"><td><a href="${location.origin}/picklists/batches/${encodeURIComponent(r.id)}" target="_blank">${escHtml(r.nr)}</a></td><td>${hm2(r.made)}<div class="mut">${new Date(r.made).toLocaleDateString('nl-NL', { day: 'numeric', month: 'short' })}</div></td><td>${escHtml(r.title || '')}<div class="mut">${escHtml(r.whName || '')}</div></td><td>${r.n || ''}</td>
+            <td>${r.made_byName ? `<b>${escHtml(r.made_byName)}</b>` : r.firstName ? `<span class="mut">1st:</span> ${escHtml(r.firstName)}` : '<span class="mut">?</span>'}</td>
+            <td>${r.a.map(([t, , n]) => `<span class="mut">${hm2(t)}</span> ${n ? escHtml(n) : '<i class="mut">nobody</i>'}`).join(' → ')}${r.flag ? `<div style="color:#dc2626;font-weight:700">🚩 ${escHtml(r.flagName)} gave it back after ${r.flag.mins} min, nothing picked</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="mut">nothing yet</td></tr>'}</table>`;
+        const inp = box.querySelector('input:not([type=checkbox])');
+        inp.oninput = () => { blQ = inp.value; const p = inp.selectionStart; blRender(); const i2 = document.querySelector('#pq-bl input:not([type=checkbox])'); i2.focus(); i2.setSelectionRange(p, p); };
+        box.querySelector('[data-bl="flag"]').onchange = (e) => { blFlag = e.target.checked; blRender(); };
+        box.querySelector('[data-bl="x"]').onclick = () => document.getElementById('pq-bl-ov')?.remove();
+      }
+      async function blOpen() {
+        if (document.getElementById('pq-bl-ov')) { document.getElementById('pq-bl-ov').remove(); return; }
+        const ov = document.createElement('div'); ov.id = 'pq-bl-ov'; ov.innerHTML = '<div id="pq-bl"><div class="sub">loading…</div></div>';
+        ov.addEventListener('mousedown', (e) => { if (e.target === ov) ov.remove(); });
+        document.body.appendChild(ov);
+        await blogLoad(); blRender();
+      }
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && document.getElementById('pq-bl-ov')) { document.getElementById('pq-bl-ov').remove(); return; }
+        if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyB') { e.preventDefault(); blOpen(); }
+      });
+    }
+
     // ---------- batch study dashboard (Ctrl+Alt+S): the next N batches, timed from getting them to everything picked ----------
     if (URL_) {
       const ss = (x) => { if (x == null || !isFinite(x)) return '–'; x = Math.round(x); const h = Math.floor(x / 3600), m = Math.floor((x % 3600) / 60), sec = x % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`; };
@@ -1853,9 +1968,39 @@
   }
 
   /* =========================================================================
+   *  BATCH LOG (everyone): tells the worker which batches this PC made / (un)assigned, so shift leaders see
+   *  who made a batch and who gave it back (Picqer itself does not say who made a batch).
+   * ========================================================================= */
+  function batchWatch() {
+    const URL_ = norm(String((CFG.leaderboard && CFG.leaderboard.url) || '')).replace(/\/+$/, '');
+    if (!URL_ || !ME.id) return;
+    const send = (how, id) => fetch(`${URL_}/bmade`, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, by: ME.id, how }) }).catch(() => {});
+    const flush = () => {
+      let a = [];
+      try { a = JSON.parse(sessionStorage.getItem('pq_bt_q') || '[]'); sessionStorage.removeItem('pq_bt_q'); } catch (_) {}
+      const seen = new Set();
+      for (const [how, id] of a) { const k = how + id; if (seen.has(k)) continue; seen.add(k); send(how, id); }
+    };
+    flush();
+    setInterval(flush, 3000);
+    // made from "Batch maken" (a normal form → lands on the new batch): new batch page coming from there = made here
+    const m = location.pathname.match(/^\/picklists\/batches\/(\d+)\/?$/);
+    let nav = '';
+    try { nav = (performance.getEntriesByType('navigation')[0] || {}).type || ''; } catch (_) {}
+    if (m && nav === 'navigate' && /\/picklists\/batches(\/start|\/create|\/new|\?|$)/.test(document.referrer.replace(location.origin, ''))) {
+      fetch(`/api/v1/picklists/batches/${m[1]}`, { credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+        .then((r) => (r.ok ? r.json() : null)).then((b) => {
+          const t = b && Date.parse(String(b.created_at || '').replace(' ', 'T'));
+          if (t && Date.now() - t < 3 * 60000) send('made', m[1]);
+        }).catch(() => {});
+    }
+  }
+
+  /* =========================================================================
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.11', d: '2 Dec 2026', n: ['🧾 Batch log: who made a batch and who gave it back (shift leaders: Ctrl+Alt+B, tags on the batches page)', '🧮 BATCHES pill checks every minute'] },
     { v: '4.10', d: '2 Dec 2026', n: ['🔒 Trade PIN: you make one at your first trade, then it asks it when you send / accept a trade and when you say OK', '📝 Patch notes: this button, new versions pop up once', '♻️ Ahmad can reset every coin / skin / crate (a copy is kept)', '🧾 Every coin you get or spend is written down now'] },
     { v: '4.09', d: '2 Dec 2026', n: ['🌙 Admin + settings readable in dark mode'] },
     { v: '4.08', d: '2 Dec 2026', n: ['🛠️ Shift+9: see someone’s skins + inventory, who has which skin'] },
@@ -10242,6 +10387,7 @@
     if (use('comboAlert')) safe('comboAlert', comboAlert);
     if (on('upsellHide')) safe('upsellHide', upsellHide); // for everyone, no team needed
     safe('patchNotes', patchNotes); // for everyone
+    safe('batchWatch', batchWatch); // for everyone: who made / gave back a batch
     if (use('replenish')) safe('replenish', replenish);
     if (can('beCounter')) safe('tagPills', tagPills);
     if (use('shiftTools')) safe('shiftTools', shiftTools);
