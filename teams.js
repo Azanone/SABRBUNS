@@ -40,7 +40,8 @@ window.PQ_TEAMS = {
         36510, // Sedat Ozbasi
         33116, // Mohamad Alamirat
         33562, // Abdullah Salem
-        33243 // Pawel Struzynski
+        33243, // Pawel Struzynski
+        39033 // Rezzan Mert
       ]
     },
     {
