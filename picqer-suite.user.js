@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.11
+// @version      4.12
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -101,7 +101,7 @@
    *  Tampermonkey loaded with the script (@require), else the fallback below.
    * ========================================================================= */
   const RAW = 'https://raw.githubusercontent.com/Azanone/SABRBUNS/main/';
-  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.11';
+  const SUITE_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '4.12';
   const REMOTE_EVERY = 5 * 60 * 1000;              // fetch each file at most every 5 min per PC
   const FALLBACK_TEAMS = {                         // only if there is no teams.js at all
     teams: [{ name: 'Shift leaders', allow: '*', users: [32247, 'Ahmad Saber'] }],
@@ -1777,7 +1777,7 @@
       async function blogLoad() { try { blog = await (await fetch(`${URL_}/blog`, { credentials: 'omit', cache: 'no-store' })).json(); blogAt = Date.now(); } catch (_) {} return blog; }
       addStyle('pq-bt-style', `
         .pq-bt{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;font:700 10px system-ui,sans-serif;background:#e0e7ff;color:#3730a3;vertical-align:middle;white-space:nowrap}
-        .pq-bt.flag{background:#fee2e2;color:#b91c1c} html.pq-dark .pq-bt{background:rgba(99,102,241,.2);color:#c7d2fe} html.pq-dark .pq-bt.flag{background:rgba(239,68,68,.2);color:#fecaca}
+        .pq-bt.flag{background:none;padding:0;font-size:12px;cursor:help} html.pq-dark .pq-bt{background:rgba(99,102,241,.2);color:#c7d2fe} html.pq-dark .pq-bt.flag{background:rgba(239,68,68,.2);color:#fecaca}
         #pq-bl-ov{position:fixed;inset:0;z-index:100003;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow:auto;font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
         #pq-bl{background:#fff;color:#0f172a;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.3);width:1000px;max-width:100%;padding:16px 18px}
         html.pq-dark #pq-bl{background:#161a24;color:#e2e8f0}
@@ -1797,7 +1797,7 @@
           const r = id && by.get(id);
           if (!r) continue;
           let t = a.parentNode.querySelector('.pq-bt');
-          const txt = r.flag ? `🚩 given back by ${r.flagName}` : madeTxt(r);
+          const txt = r.flag ? '🚩' : ''; // only a small flag when someone gave it back without picking; the rest on the batch page (🧾)
           if (!txt) { t?.remove(); continue; }
           if (!t) { t = document.createElement('span'); t.className = 'pq-bt'; a.after(t); }
           if (t.textContent !== txt) t.textContent = txt;
@@ -1805,6 +1805,35 @@
           t.title = `made ${hm2(r.made)}${r.made_byName ? ' by ' + r.made_byName : ' (made on a PC without the suite: first person it went to shown)'} · given to: ${r.a.map(([t2, , n]) => `${hm2(t2)} ${n || '— nobody'}`).join(' → ')}`;
         }
       }
+      // batch page: a small 🧾 next to the title, click = who made it and who had it
+      const BID = (location.pathname.match(/^\/picklists\/batches\/(\d+)\/?$/) || [])[1];
+      if (BID) setTimeout(() => {
+        const h = document.querySelector('h1.page-title, .page-title h1, h1');
+        if (!h || document.getElementById('pq-bt-chip')) return;
+        const c = document.createElement('button');
+        c.id = 'pq-bt-chip'; c.type = 'button'; c.title = 'who made this batch / who had it';
+        c.textContent = '🧾';
+        c.style.cssText = 'margin-left:8px;border:0;background:none;cursor:pointer;font-size:15px;opacity:.45;vertical-align:middle;position:relative';
+        c.onmouseenter = () => (c.style.opacity = '1'); c.onmouseleave = () => (c.style.opacity = '.45');
+        c.onclick = async (e) => {
+          e.stopPropagation();
+          let pop = document.getElementById('pq-bt-pop');
+          if (pop) { pop.remove(); return; }
+          if (!blog || Date.now() - blogAt > 20000) await blogLoad();
+          const r = ((blog && blog.rows) || []).find((x) => x.id === BID);
+          pop = document.createElement('div'); pop.id = 'pq-bt-pop';
+          const rc = c.getBoundingClientRect();
+          pop.style.cssText = `position:fixed;left:${Math.round(rc.left)}px;top:${Math.round(rc.bottom + 6)}px;z-index:100004;max-width:420px;background:#fff;color:#0f172a;border:1px solid #e2e8f0;border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.18);padding:10px 12px;font:12.5px/1.5 system-ui,sans-serif`;
+          if (document.documentElement.classList.contains('pq-dark')) { pop.style.background = '#161a24'; pop.style.color = '#e2e8f0'; pop.style.borderColor = 'rgba(255,255,255,.12)'; }
+          pop.innerHTML = !r ? '<span style="color:#94a3b8">not in the log (made before tracking or more than 2 days ago)</span>'
+            : `<div><b>made</b> ${hm2(r.made)} ${r.made_byName ? `by <b>${escHtml(r.made_byName)}</b>` : `<span style="color:#94a3b8">· made on a PC without the suite</span>`}</div>
+               <div><b>had it</b> ${r.a.map(([t, , n]) => `<span style="color:#94a3b8">${hm2(t)}</span> ${n ? escHtml(n) : '<i style="color:#94a3b8">nobody</i>'}`).join(' → ')}</div>
+               ${r.flag ? `<div style="color:#dc2626;font-weight:700">🚩 ${escHtml(r.flagName)} gave it back after ${r.flag.mins} min, nothing picked</div>` : ''}`;
+          document.body.appendChild(pop);
+          setTimeout(() => document.addEventListener('click', function off(ev) { if (!pop.contains(ev.target)) { pop.remove(); document.removeEventListener('click', off); } }), 0);
+        };
+        h.appendChild(c);
+      }, 1200);
       if (/^\/picklists\/batches\/?$/.test(location.pathname)) {
         blogLoad().then(blogTag);
         setInterval(() => { if (!document.hidden) blogLoad().then(blogTag); }, 30000);
@@ -2000,7 +2029,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
-    { v: '4.11', d: '2 Dec 2026', n: ['🧾 Batch log: who made a batch and who gave it back (shift leaders: Ctrl+Alt+B, tags on the batches page)', '🧮 BATCHES pill checks every minute'] },
+    { v: '4.11', d: '2 Dec 2026', n: ['🧾 Batch log: who made a batch and who gave it back (shift leaders: Ctrl+Alt+B, or the little 🧾 next to the title on a batch page)', '🧮 BATCHES pill checks every minute'] },
     { v: '4.10', d: '2 Dec 2026', n: ['🔒 Trade PIN: you make one at your first trade, then it asks it when you send / accept a trade and when you say OK', '📝 Patch notes: this button, new versions pop up once', '♻️ Ahmad can reset every coin / skin / crate (a copy is kept)', '🧾 Every coin you get or spend is written down now'] },
     { v: '4.09', d: '2 Dec 2026', n: ['🌙 Admin + settings readable in dark mode'] },
     { v: '4.08', d: '2 Dec 2026', n: ['🛠️ Shift+9: see someone’s skins + inventory, who has which skin'] },
