@@ -41,7 +41,8 @@ window.PQ_TEAMS = {
         33116, // Mohamad Alamirat
         33562, // Abdullah Salem
         33243, // Pawel Struzynski
-        39033 // Rezzan Mert
+        39033, // Rezzan Mert
+        36789 // Denis Tuchiu
       ]
     },
     {
