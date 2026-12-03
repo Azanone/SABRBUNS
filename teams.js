@@ -43,7 +43,8 @@ window.PQ_TEAMS = {
         33243, // Pawel Struzynski
         39033, // Rezzan Mert
         36789, // Denis Tuchiu
-        32651 // Egehan Akali
+        32651, // Egehan Akali
+        41367 // Boran Cimen
       ]
     },
     {
