@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.15
+// @version      4.16
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -2030,6 +2030,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.16', d: '4 Dec 2026', n: ['🧹 Picklijsten vrijmaken works: every container of the batch is taken off its open picklist, the picklists are unbound again'] },
     { v: '4.15', d: '3 Dec 2026', n: ['📊 Batch study: aisles counted right (H1.G02 ≠ H1.G03)', '⏱️ Bind + new Setup column count from when the batch was made, up to 5 min setup is normal'] },
     { v: '4.14', d: '2 Dec 2026', n: ['🔵 Batches list: DAYSON alle blauwe, every blue batch to DAYSON at once (asks first)', '🧹 Batch page: the DAYSON button is now Picklijsten vrijmaken (work in progress)'] },
     { v: '4.13', d: '2 Dec 2026', n: ['📊 Batch study follows every batch someone gets (was skipping most of them)', '💤 Idle alert after 8 min and again every 8 min, counted live from the last pick'] },
@@ -2882,6 +2883,45 @@
     setInterval(loadPicked, 20000);
     setInterval(paintPicked, 1500);
 
+    // Picklijsten vrijmaken: Picqer has no "unlink container" call, but a container holds one picklist.
+    // So every container of this batch gets linked to an old closed picklist → the open picklists are free (unbound).
+    const PARK_PL = 192326207;
+    async function freeAll(btn) {
+      if (!BATCH_ID || btn.disabled) return;
+      const H = { 'X-CSRF-TOKEN': csrf(), 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' };
+      const api = async (m, u, body) => { const r = await fetch(u, { method: m, credentials: 'same-origin', headers: H, body: body ? JSON.stringify(body) : undefined }); if (!r.ok) throw new Error(`${m} ${u} → ${r.status}`); return r.status === 204 ? null : r.json().catch(() => null); };
+      const label = btn.textContent;
+      btn.disabled = true; btn.textContent = '⏳ opzoeken';
+      try {
+        const b = await batchJson(BATCH_ID, 0);
+        const live = (b && b.picklists || []).filter((p) => p.status !== 'closed' && p.status !== 'cancelled');
+        // which container is on which picklist (ask Picqer per picklist, 6 at a time)
+        const found = [];
+        for (let k = 0; k < live.length; k += 6) {
+          const got = await Promise.all(live.slice(k, k + 6).map((p) => api('GET', `/api/v1/picking-containers?idpicklist=${p.idpicklist}`).catch(() => null)));
+          got.forEach((list, j) => (Array.isArray(list) ? list : []).forEach((c) => { if (c && c.idpicking_container) found.push({ c: c.idpicking_container, name: c.name, pl: live[k + j] }); }));
+          btn.textContent = `⏳ opzoeken ${Math.min(k + 6, live.length)}/${live.length}`;
+        }
+        if (!found.length) { ZL.toast('Geen containers gekoppeld aan open picklists in deze batch'); return; }
+        const picked = new Set(found.filter((x) => (+x.pl.total_collected || 0) > 0).map((x) => x.pl.idpicklist)).size;
+        const warn = picked ? `\n\nLet op: ${picked} daarvan ${picked > 1 ? 'zijn' : 'is'} al (deels) gepickt.` : '';
+        if (!confirm(`${found.length} container(s) loskoppelen van ${new Set(found.map((x) => x.pl.idpicklist)).size} open picklist(s) in deze batch?\n\nDe picklists worden daarna weer vrij (niet gebonden).${warn}`)) return;
+        let ok = 0, bad = 0;
+        for (let k = 0; k < found.length; k++) {
+          btn.textContent = `⏳ vrijmaken ${k + 1}/${found.length}`;
+          try { await api('POST', `/api/v1/picking-containers/${found[k].c}/link`, { idpicklist: PARK_PL }); ok++; } catch (e) { console.warn('[vrijmaken]', e); bad++; }
+        }
+        ZL.toast(`${ok} container(s) losgekoppeld${bad ? ` · ${bad} mislukt` : ''}`);
+        btn.textContent = 'Klaar!';
+        setTimeout(() => location.reload(), 900);
+      } catch (e) {
+        console.error(e);
+        ZL.toast('Vrijmaken: fout · ' + (e && e.message || e));
+      } finally {
+        btn.disabled = false;
+        if (btn.textContent !== 'Klaar!') btn.textContent = label;
+      }
+    }
     function drawButton() {
       if (document.getElementById('pq-free-btn')) return true;
       const ac = document.querySelector('.header-actions');
@@ -2891,7 +2931,7 @@
       btn.className = 'btn';
       btn.setAttribute('style', 'background:#FF0034!important;color:#fff!important;margin-left:10px;font-weight:bold;border:none;padding:6px 16px;cursor:pointer;');
       btn.textContent = 'Picklijsten vrijmaken';
-      btn.onclick = (e) => { e.preventDefault(); pqPopup('Picklijsten vrijmaken', 'Work in progress'); };
+      btn.onclick = (e) => { e.preventDefault(); freeAll(btn); };
       ac.appendChild(btn);
       return true;
     }
