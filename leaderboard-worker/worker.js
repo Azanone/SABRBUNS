@@ -444,6 +444,8 @@ export class Game extends DurableObject {
   }
   // auto batch, shared over all PCs: on / off + which PC runs it (beat every 30 s) + who it gives batches to.
   // The batches themselves are made by that PC with its own Picqer login; the worker only keeps the state.
+  // last pick per person (the live loop sees it within 15 s): auto batch uses it for who is really picking
+  async lastPick() { const L = await this.ctx.storage.get('live'); return { now: Date.now(), last: (L && L.last) || {} }; }
   async autoGet() { const s = (await this.ctx.storage.get('auto')) || { on: false }; return { ...s, now: Date.now() }; }
   async autoOp(b) {
     const now = Date.now();
@@ -851,6 +853,7 @@ export default {
       if (url.pathname === '/shift') return json(await game(env).shift());
       if (url.pathname === '/study') return json(await game(env).study());
       if (url.pathname === '/blog') return json(await game(env).btView());
+      if (url.pathname === '/lastpick') return json(await game(env).lastPick());
       if (url.pathname === '/auto') {
         if (req.method !== 'POST') return json(await game(env).autoGet());
         const b = await req.json().catch(() => ({}));
