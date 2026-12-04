@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.16
+// @version      4.17
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -2030,6 +2030,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.17', d: '4 Dec 2026', n: ['🤖 Auto batch is for everyone in the warehouse: make a batch yourself → you get the next ones, out after 15 min not bound / not picked or when a shift leader cancels it', '🌐 Auto batch on / off is shared over every PC (↻ to check, turn off from anywhere)'] },
     { v: '4.16', d: '4 Dec 2026', n: ['🧹 Picklijsten vrijmaken works: every container of the batch is taken off its open picklist, the picklists are unbound again'] },
     { v: '4.15', d: '3 Dec 2026', n: ['📊 Batch study: aisles counted right (H1.G02 ≠ H1.G03)', '⏱️ Bind + new Setup column count from when the batch was made, up to 5 min setup is normal'] },
     { v: '4.14', d: '2 Dec 2026', n: ['🔵 Batches list: DAYSON alle blauwe, every blue batch to DAYSON at once (asks first)', '🧹 Batch page: the DAYSON button is now Picklijsten vrijmaken (work in progress)'] },
@@ -3050,6 +3051,8 @@
         skipTags: C.skipTags,
         openSettings: can('settings') ? (tab) => openToolSettings && openToolSettings(CB_TAB_SETTINGS[tab] || CB_TAB_SETTINGS.single) : null,
         autoWarehouse: CFG.pickStats ? CFG.pickStats.warehouse : '', // auto batch: same warehouse as the picker dashboard
+        // auto batch on / off is shared over every PC via the worker (one PC runs it, any PC can see it + turn it off)
+        sync: (() => { const u = norm(String((CFG.leaderboard && CFG.leaderboard.url) || '')).replace(/\/+$/, ''); return u ? { url: u, me: () => ({ id: ME.id, name: ME.name }) } : null; })(),
         // batch name, the same call Picqer's own "edit title" makes
         setTitle: async (id, title) => {
           try {
@@ -3973,6 +3976,18 @@
     const autoSeen = new Map();   // batch id -> last progress read
     const autoOnce = new Set();   // messages that go in the log once
     let autoRunning = false, autoOther = false, autoErr = '', autoStop = '', autoPl = null, autoIdleUntil = 0, autoIdleTxt = '', whTried = false;
+    // ---- shared auto batch (worker): everyone in the warehouse, no names to pick ----
+    // someone makes / gets a batch in that warehouse themselves → they are in, from then on they get the next one.
+    // Out: an auto batch of theirs not bound and not picked for 15 min, or a shift leader cancelled / took it off them.
+    const GS = conf.sync && conf.sync.url ? conf.sync : null;
+    const AUTO_DROP_MS = 15 * 60000;
+    const AUTO_PC = (() => { let v = ls.get('cb_auto_pc'); if (!v) { v = Math.random().toString(36).slice(2, 10); ls.set('cb_auto_pc', v); } return String(v); })();
+    let G = null;                  // last shared state from the worker
+    const autoPeople = new Map();  // uid -> { since }
+    const autoGoneP = new Map();   // uid -> { why, at } (dropped, shown for a while)
+    const madeIds = new Set((store.get('cb_auto_madeids', []) || []).map(String)); // batches auto made (they never make someone join)
+    const autoWho = () => (GS ? [...autoPeople.keys()] : autoUsers);
+    if (GS) { autoOn = false; autoOnAt = 0; }
 
     const log = (msg) => { $log.style.display = 'block'; $log.textContent += msg + '\n'; $log.scrollTop = $log.scrollHeight; };
     const clearLog = () => { $log.textContent = ''; $log.style.display = 'none'; };
@@ -5268,18 +5283,28 @@
         try {
           const d = await apiRetry('GET', `/picklists/batches/${id}`, null, { retry5xx: true });
           const gone = !d || (d.status && d.status !== 'open');
+          const ours = made && String(made.id) === id;
           if (gone || (!b && assigneeOf(d) !== uid)) { // completed, or given to someone else
             autoSeen.delete(id);
-            if (!b && made && String(made.id) === id) autoSaveMade(uid, { ...made, id: null });
+            if (!b && ours) autoSaveMade(uid, { ...made, id: null });
+            if (GS && ours && !(d && d.status === 'completed')) autoDrop(uid, gone ? `batch ${made.nr} was cancelled` : `batch ${made.nr} was taken off them`);
             continue;
           }
           const p = progressOf(d);
+          if (GS && ours && p.v === 0 && !(d.picklists || []).some((q) => q && q.picking_container) && Date.now() - made.at >= AUTO_DROP_MS) {
+            autoDrop(uid, `batch ${made.nr} not bound or picked in 15 min`);
+            continue;
+          }
           const x = { id, nr: batchNr(d), upd: b ? b.updated_at : d.updated_at, at: Date.now(), units: p.units, v: p.v, done: p.done,
             npl: +(d.total_picklists != null ? d.total_picklists : (d.picklists || []).length) || 0 };
           autoSeen.set(id, x);
           out.push(x);
         } catch (e) {
-          if (e.status === 404) { autoSeen.delete(id); if (!b && made && String(made.id) === id) autoSaveMade(uid, { ...made, id: null }); continue; }
+          if (e.status === 404) {
+            autoSeen.delete(id);
+            if (made && String(made.id) === id) { autoSaveMade(uid, { ...made, id: null }); if (GS) autoDrop(uid, `batch ${made.nr} was cancelled`); }
+            continue;
+          }
           out.push({ id, nr: b ? batchNr(b) : made && String(made.id) === id ? made.nr : id, err: short(e) });
         }
       }
@@ -5427,6 +5452,7 @@
         const { batch, inB, swapped } = await autoCreate(b, wid);
         const id = batch.idpicklist_batch, nr = batchNr(batch);
         autoSaveMade(uid, { id, nr, at: Date.now(), times: times.concat(Date.now()) });
+        madeIds.add(String(id)); store.set('cb_auto_madeids', [...madeIds].slice(-400));
         const inIds = inB.map((m) => m.pl.idpicklist);
         inB.forEach((m) => { m.pl.idpicklist_batch = id; }); // our copy of the picklists knows too
         markTaken(inIds);
@@ -5473,14 +5499,20 @@
 
     async function autoTick() {
       if (!AUTO_TOP || !autoOn || autoRunning) return;
-      if ((+ls.get(AUTO_OFF) || 0) > autoOnAt) { setAutoOn(false, 'turned off in another tab'); return; }
+      if (!GS && (+ls.get(AUTO_OFF) || 0) > autoOnAt) { setAutoOn(false, 'turned off in another tab'); return; }
       const lock = ls.get(AUTO_LOCK);
       if (lock && lock.tab !== AUTO_TAB && Date.now() - lock.ts < AUTO_POLL_MS * 2.5) { autoOther = true; renderAuto(); return; }
       autoOther = false;
       ls.set(AUTO_LOCK, { tab: AUTO_TAB, ts: Date.now() });
       autoRunning = true;
       try {
-        if (!autoUsers.length) { autoErr = 'Nobody to watch'; return; }
+        if (GS) { // the worker says if this PC may run it (one PC at a time)
+          const r = await gSend('beat', { at: G && G.at, people: gPeopleOut(), gone: Object.fromEntries(autoGoneP), log: autoLog.slice(-12) });
+          if (!r || !r.ok) { if (r && r.state) gApply(r.state); return; }
+          gTakeOver(r.state);
+          G = r.state;
+        }
+        if (!GS && !autoUsers.length) { autoErr = 'Nobody to watch'; return; }
         if (!shopsOpt.size) { autoErr = 'No shops ticked (Optimized tab)'; return; }
         loadShops().catch(() => {});
         loadUsers().catch(() => {});
@@ -5488,17 +5520,27 @@
         const wid = autoWhId();
         if (!wid) { autoErr = 'Pick the warehouse'; return; }
         const open = await openBatches();
+        if (GS) { // join: has a batch in this warehouse that auto didn't make
+          for (const b of open) {
+            const uid = assigneeOf(b);
+            if (!uid || autoPeople.has(uid) || SKIP_USERS.includes(uid) || String(b.idwarehouse) !== String(wid) || madeIds.has(String(b.idpicklist_batch))) continue;
+            autoPeople.set(uid, { since: Date.now() });
+            autoGoneP.delete(uid); autoHalt.delete(uid);
+            autoAddLog(`+ ${userName(uid)} (batch ${batchNr(b)}) · gets the next one automatically`);
+          }
+        }
         const done = [];
-        for (const uid of autoUsers.slice()) {
+        for (const uid of autoWho()) {
           if (autoHalt.has(uid)) continue;
           const bs = await autoLook(uid, open);
+          if (GS && !autoPeople.has(uid)) continue; // dropped just now
           const inc = bs.filter(isInc);
           if (inc.length) { autoState.set(uid, { st: 'busy', b: inc[0], n: inc.length }); continue; }
           done.push(uid);
         }
         autoErr = '';
         for (const uid of done) {
-          if (!autoOn || !autoUsers.includes(uid)) break;
+          if (!autoOn || !autoWho().includes(uid)) break;
           await autoMake(uid, wid);
         }
       } catch (e) {
@@ -5515,14 +5557,15 @@
       autoState.clear();
       if (on) {
         autoOnAt = Date.now();
-        ss.set('cb_auto_on', autoOnAt);
+        if (!GS) ss.set('cb_auto_on', autoOnAt);
         autoStop = ''; autoErr = ''; autoOther = false;
         autoHalt.clear(); autoOnce.clear();
         autoIdleUntil = 0; autoPl = null;
-        autoAddLog(`Auto on · ${autoUsers.map(userName).join(', ')} · ${whNameOf(autoWhId())}`);
+        autoAddLog(GS ? `Auto on · everyone in ${whNameOf(autoWhId())}` : `Auto on · ${autoUsers.map(userName).join(', ')} · ${whNameOf(autoWhId())}`);
         autoKick(50);
       } else {
         ss.set('cb_auto_on', 0);
+        if (GS) { autoPeople.clear(); autoGoneP.clear(); }
         const l = ls.get(AUTO_LOCK);
         if (l && l.tab === AUTO_TAB) ls.del(AUTO_LOCK);
         autoAddLog(`Auto off${why ? ` · ${why}` : ''}`);
@@ -5531,6 +5574,7 @@
     }
 
     async function autoToggle() {
+      if (GS) return gToggle();
       if (autoOn) { ls.set(AUTO_OFF, Date.now()); autoStop = ''; setAutoOn(false); return; } // off in every tab of this PC
       if (!AUTO_TOP) { alert('Open Picqer in its own tab for auto batch'); return; }
       if (!autoUsers.length) { alert('Add who should get batches first'); return; }
@@ -5544,6 +5588,89 @@
         'Only active picklists (no snoozed). Keep this tab open and use it on 1 PC only.')) return;
       if (!autoWh) { autoWh = wid; store.set('cb_auto_wh', wid); }
       setAutoOn(true);
+    }
+
+    // ---- shared state helpers ----
+    async function gSend(op, body) {
+      const me = GS.me() || {};
+      try {
+        const r = await fetch(`${GS.url}/auto`, op
+          ? { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op, by: String(me.id || ''), name: me.name || '', pc: AUTO_PC, ...(body || {}) }) }
+          : { credentials: 'omit', cache: 'no-store' });
+        return await r.json();
+      } catch (_) { return null; }
+    }
+    function gPeopleOut() {
+      const o = {};
+      for (const [u, p] of autoPeople) { const st = autoState.get(u); o[u] = { name: userName(u), since: p.since, made: autoMadeOf(u), txt: autoHalt.get(u) || (st ? autoText(st)[1] : 'checking…'), cls: autoHalt.has(u) ? 'bad' : st ? autoText(st)[0] : 'wait' }; }
+      return o;
+    }
+    function gApplyCfg(c) {
+      if (!c) return;
+      if (c.wh) autoWh = String(c.wh);
+      if (Array.isArray(c.shops) && c.shops.length) { shopsOpt.clear(); c.shops.forEach((x) => shopsOpt.add(x)); }
+      if (c.max) optMax = Math.min(200, Math.max(2, +c.max));
+      if (c.be) beMode = c.be;
+      autoPl = null;
+    }
+    // this PC starts running it (turned on here, or the PC that ran it is gone): take over who is in
+    function gTakeOver(st) {
+      if (G && G.runner && G.runner.pc === AUTO_PC && autoPeople.size) return;
+      if (autoPeople.size) return;
+      for (const [u, p] of Object.entries((st && st.people) || {})) {
+        autoPeople.set(u, { since: p.since || Date.now() });
+        if (p.made && p.made.id) { autoSaveMade(u, p.made); madeIds.add(String(p.made.id)); }
+      }
+    }
+    function gApply(st) {
+      if (!st) return;
+      G = st;
+      if (!st.on) {
+        autoOther = false;
+        if (autoOn) setAutoOn(false, st.offName ? `turned off by ${st.offName}` : 'turned off');
+        renderAuto();
+        return;
+      }
+      const mine = !st.runner || st.runner.pc === AUTO_PC || (st.now || Date.now()) - st.runner.ts >= 90000;
+      autoOther = mine ? false : st.runner.name || 'another PC';
+      if (!autoOn) { gApplyCfg(st.cfg); autoOn = true; autoOnAt = st.at; autoStop = ''; autoErr = ''; autoHalt.clear(); autoIdleUntil = 0; }
+      renderAuto();
+    }
+    async function gPoll() {
+      const st = await gSend();
+      if (!st) { autoErr = 'worker not reachable'; renderAuto(); return; }
+      gApply(st);
+      if (st.on && !autoOther && AUTO_TOP) autoTick().catch((e) => console.warn('[auto batch]', e));
+    }
+    async function gToggle() {
+      if (autoOn) {
+        if (!confirm(`Auto batch OFF for everyone?${autoOther ? `\n(it runs on ${autoOther}'s PC, that one stops within 30 s)` : ''}`)) return;
+        const r = await gSend('off');
+        if (r && r.state) gApply(r.state); else alert('Worker not reachable, try again');
+        return;
+      }
+      if (!AUTO_TOP) { alert('Open Picqer in its own tab for auto batch'); return; }
+      if (!shopsOpt.size) { alert('Tick shops first (Shops button at the top, on the Optimized tab)'); return; }
+      await loadWarehouses();
+      const wid = autoWhId();
+      if (!wid) { alert('Pick the warehouse first'); renderAuto(); return; }
+      if (!confirm(`Auto batch ON for everyone in ${whNameOf(wid)}\n${[...shopsOpt].map(shopName).join(', ')} · exactly ${optMax} picklists per batch\n\n` +
+        'Someone makes or gets a batch there themselves → they are in: every time they picked everything, the next optimized batch gets made and given to them.\n' +
+        'Out again when an auto batch of theirs is not bound and not picked for 15 min, or a shift leader cancels it / takes it off them. Making a batch themselves = in again.\n\n' +
+        'It is on for every PC (any shift leader sees it and can turn it off). This PC runs it: keep a Picqer tab open here. Closed? Another PC with Picqer open takes over.')) return;
+      if (!autoWh) { autoWh = wid; store.set('cb_auto_wh', wid); }
+      const r = await gSend('on', { cfg: { wh: wid, whName: whNameOf(wid), shops: [...shopsOpt], max: optMax, be: beMode } });
+      if (!r || !r.ok) { alert('Could not turn it on' + (r && r.err ? `: ${r.err}` : ' (worker not reachable)')); return; }
+      autoPeople.clear(); autoGoneP.clear();
+      setAutoOn(true);
+      gApply(r.state);
+    }
+    function autoDrop(uid, why) {
+      if (!autoPeople.has(uid)) return;
+      autoPeople.delete(uid); autoState.delete(uid); autoHalt.delete(uid);
+      autoGoneP.set(uid, { why, at: Date.now(), name: userName(uid) });
+      const m = autoMadeOf(uid); if (m && m.id) autoSaveMade(uid, { ...m, id: null });
+      autoAddLog(`− ${userName(uid)}: ${why} · out until they make a batch themselves`);
     }
 
     function autoText(s) {
@@ -5566,8 +5693,8 @@
       if (!show) return;
       const last = autoLog.length ? autoLog[autoLog.length - 1] : null;
       pill.className = autoOther ? 'other' : autoStop || autoErr || autoHalt.size ? 'bad' : '';
-      const n = autoUsers.length;
-      pill.innerHTML = `<i></i><b>Auto batch</b><span>${autoOther ? 'runs in another tab' : `${n} ${n === 1 ? 'person' : 'people'}`}</span>` +
+      const n = GS ? (autoOther ? Object.keys((G && G.people) || {}).length : autoPeople.size) : autoUsers.length;
+      pill.innerHTML = `<i></i><b>Auto batch</b><span>${autoOther ? (typeof autoOther === 'string' ? `runs on ${esc(autoOther)}'s PC · ${n} in` : 'runs in another tab') : `${GS ? 'everyone · ' : ''}${n} ${n === 1 ? 'person' : 'people'}`}</span>` +
         `${last ? `<small>${esc(hm(last.t))} ${esc(last.txt)}</small>` : ''}`;
     }
 
@@ -5589,7 +5716,25 @@
         ? `<select class="cb-sel cb-autowh" title="Only picklists of this warehouse"${autoOn ? ' disabled' : ''}>${wid ? '' : '<option value="">Pick warehouse…</option>'}` +
           `${whs.map((w) => `<option value="${esc(w.idwarehouse)}"${String(w.idwarehouse) === wid ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select>`
         : wid ? `<span class="cb-muted">${esc(whNameOf(wid))}</span>` : '';
-      const people = autoUsers.map((uid) => {
+      const gPeople = () => { // shared mode: who is in (from this PC, or what the PC that runs it reported)
+        const remote = autoOther && G ? G.people || {} : null;
+        const rows = remote
+          ? Object.entries(remote).map(([u, p]) => `<div class="cb-auto-p"><span class="cb-auto-dot ${esc(p.cls || 'wait')}"></span><b>${esc(p.name || userName(u))}</b><span class="cb-auto-st" title="${esc(p.txt || '')}">${esc(p.txt || '')}</span></div>`)
+          : [...autoPeople.keys()].map((uid) => {
+            const halt = autoHalt.get(uid);
+            const s = autoState.get(uid) || { st: 'look' };
+            const [cls, txt] = halt ? ['bad', halt] : autoText(s);
+            const skip = !halt && s.st === 'busy' && s.b && s.b.id
+              ? `<button class="cb-auto-skip" data-act="autoskip" data-u="${esc(uid)}" data-b="${esc(s.b.id)}" data-nr="${esc(s.b.nr)}" title="Stuck (something can't be picked)? Count this batch as done so they get the next one">count as done</button>` : '';
+            return `<div class="cb-auto-p"><span class="cb-auto-dot ${cls}"></span><b>${esc(userName(uid))}</b><span class="cb-auto-st${cls === 'bad' ? ' cb-warn' : ''}" title="${esc(txt)}">${esc(txt)}</span>${skip}` +
+              `<button class="cb-auto-x" data-act="autodel" data-u="${esc(uid)}" title="Take out (in again when they make a batch themselves)">✕</button></div>`;
+          });
+        const goneSrc = remote ? Object.entries((G && G.gone) || {}) : [...autoGoneP];
+        const gone = goneSrc.filter(([, g]) => g && Date.now() - g.at < 2 * 3600000).sort((a, b) => b[1].at - a[1].at).slice(0, 8)
+          .map(([u, g]) => `<div class="cb-auto-p cb-muted"><span class="cb-auto-dot"></span><b>${esc(g.name || userName(u))}</b><span class="cb-auto-st" title="${esc(g.why)}">out ${esc(hm(g.at))} · ${esc(g.why)}</span></div>`);
+        return (rows.join('') || `<div class="cb-muted">${autoOn ? 'nobody yet · people join when they make or get a batch in this warehouse themselves' : 'off · when on, everyone who makes a batch in this warehouse gets the next ones automatically'}</div>`) + gone.join('');
+      };
+      const people = GS ? '' : autoUsers.map((uid) => {
         const halt = autoHalt.get(uid);
         const s = autoOn ? autoState.get(uid) || { st: 'look' } : { st: 'off' };
         const [cls, txt] = halt ? ['bad', halt] : autoText(s);
@@ -5608,16 +5753,18 @@
         `${pickable.map((u) => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</select>`;
       const notes = [];
       if (autoStop) notes.push(`<div class="cb-auto-note cb-warn">⚠ ${esc(autoStop)}</div>`);
-      if (autoOn && autoOther) notes.push('<div class="cb-auto-note cb-muted">Runs in another tab on this PC</div>');
+      if (autoOn && autoOther) notes.push(`<div class="cb-auto-note cb-muted">${typeof autoOther === 'string' ? `Runs on ${esc(autoOther)}'s PC${G && G.byName ? ` · turned on by ${esc(G.byName)} ${esc(hm(G.at))}` : ''} · you can turn it off here` : 'Runs in another tab on this PC'}</div>`);
+      if (GS && autoOn && !autoOther && G && G.byName) notes.push(`<div class="cb-auto-note cb-muted">Runs on this PC · turned on by ${esc(G.byName)} ${esc(hm(G.at))} · on for every PC</div>`);
       if (autoOn && autoErr) notes.push(`<div class="cb-auto-note cb-warn">⚠ ${esc(autoErr)}</div>`);
-      const logHtml = autoLog.slice(-8).reverse().map((l) => `<div><span class="cb-muted">${esc(hm(l.t))}</span> ${esc(l.txt)}</div>`).join('');
+      const logSrc = GS && autoOther && G ? (G.rlog || []) : autoLog;
+      const logHtml = logSrc.slice(-8).reverse().map((l) => `<div><span class="cb-muted">${esc(hm(l.t))}</span> ${esc(l.txt)}</div>`).join('');
       const all = Object.values(effGet().by).reduce((t, r) => ({ b: t.b + r.b, pl: t.pl + r.pl, sku: t.sku + r.sku }), { b: 0, pl: 0, sku: 0 });
       $auto.innerHTML = `<div class="cb-auto${autoOn ? ' on' : ''}">
         <div class="cb-auto-hd"><b>Auto batch</b>${autoOn ? '<span class="cb-auto-live">ON</span>' : ''}
           <span class="cb-auto-effall" title="${all.b} batches today">${effTxt(all)}<small> picklists / SKU</small></span>
           <span class="cb-auto-sp"></span>
-          ${beSelect()}${whSel}<button class="cb-btn" data-act="optshow" title="the batches themselves + log">${optShow ? 'Hide batches' : 'Batches'}</button><button class="${autoOn ? 'cb-btn cb-auto-stop' : 'cb-go'}" data-act="autotoggle">${autoOn ? 'Turn off' : 'Turn on'}</button></div>
-        <div class="cb-auto-people">${people || '<div class="cb-muted">add who gets batches</div>'}<div class="cb-auto-add">${addSel}</div></div>
+          ${beSelect()}${whSel}<button class="cb-btn" data-act="optshow" title="the batches themselves + log">${optShow ? 'Hide batches' : 'Batches'}</button>${GS ? '<button class="cb-btn" data-act="autosync" title="Check now if auto batch is on (shared over all PCs)">↻</button>' : ''}<button class="${autoOn ? 'cb-btn cb-auto-stop' : 'cb-go'}" data-act="autotoggle">${autoOn ? 'Turn off' : 'Turn on'}</button></div>
+        <div class="cb-auto-people">${GS ? gPeople() : `${people || '<div class="cb-muted">add who gets batches</div>'}<div class="cb-auto-add">${addSel}</div>`}</div>
         ${notes.join('')}${optShow && logHtml ? `<div class="cb-auto-log">${logHtml}</div>` : ''}
       </div>`;
     }
@@ -5626,6 +5773,7 @@
       const el = e.target.closest('[data-act]');
       if (!el || el.disabled) return;
       if (el.dataset.act === 'autotoggle') autoToggle();
+      else if (el.dataset.act === 'autosync') { el.textContent = '…'; gPoll().finally(() => renderAuto()); }
       else if (el.dataset.act === 'optshow') { optShow = !optShow; store.set('cb_opt_show', optShow); showTab('opt'); }
       else if (el.dataset.act === 'autoskip') {
         const u = el.dataset.u, id = String(el.dataset.b);
@@ -5636,6 +5784,9 @@
         autoState.delete(u);
         renderAuto();
         if (autoOn) autoKick(50);
+      } else if (el.dataset.act === 'autodel' && GS) {
+        autoDrop(el.dataset.u, 'taken out by hand');
+        renderAuto();
       } else if (el.dataset.act === 'autodel') {
         const u = el.dataset.u;
         autoUsers = autoUsers.filter((x) => x !== u);
@@ -5668,9 +5819,10 @@
 
     // never let an error in a check go unseen or stop the next one
     function autoKick(ms) { setTimeout(() => { autoTick().catch((e) => console.warn('[auto batch]', e)); }, ms); }
-    setInterval(() => { if (autoOn) autoTick().catch((e) => console.warn('[auto batch]', e)); }, AUTO_POLL_MS);
+    setInterval(() => { if (GS) gPoll(); else if (autoOn) autoTick().catch((e) => console.warn('[auto batch]', e)); }, AUTO_POLL_MS);
+    if (GS) setTimeout(gPoll, 1500);
     window.addEventListener('pagehide', () => { const l = ls.get(AUTO_LOCK); if (l && l.tab === AUTO_TAB) ls.del(AUTO_LOCK); });
-    if (autoOn) autoKick(1500); // was on in this tab before the page reloaded
+    if (autoOn && !GS) autoKick(1500); // was on in this tab before the page reloaded
     renderAuto();
 
     // test hook (harmless in real use)

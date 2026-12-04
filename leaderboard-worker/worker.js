@@ -442,6 +442,36 @@ export class Game extends DurableObject {
       }
     }
   }
+  // auto batch, shared over all PCs: on / off + which PC runs it (beat every 30 s) + who it gives batches to.
+  // The batches themselves are made by that PC with its own Picqer login; the worker only keeps the state.
+  async autoGet() { const s = (await this.ctx.storage.get('auto')) || { on: false }; return { ...s, now: Date.now() }; }
+  async autoOp(b) {
+    const now = Date.now();
+    let s = (await this.ctx.storage.get('auto')) || { on: false, log: [] };
+    const nm = String(b.name || '').slice(0, 40), by = String(b.by || ''), pc = String(b.pc || '').slice(0, 24);
+    const lg = (t) => { s.log = (s.log || []).concat([[now, t]]).slice(-40); };
+    if (b.op === 'on') {
+      const c = b.cfg || {};
+      const cfg = { wh: String(c.wh || '').slice(0, 20), whName: String(c.whName || '').slice(0, 60), shops: (Array.isArray(c.shops) ? c.shops : []).slice(0, 200).filter((x) => /^\d+$/.test(String(x))).map(Number),
+        max: Math.min(200, Math.max(2, +c.max || 15)), be: ['mix', 'no', 'only'].includes(c.be) ? c.be : 'mix' };
+      if (!cfg.wh || !cfg.shops.length) return { ok: false, err: 'warehouse + shops needed', state: { ...s, now } };
+      s = { on: true, at: now, by, byName: nm, cfg, runner: { pc, name: nm, ts: now }, people: {}, gone: {}, rlog: [], log: s.log || [] };
+      lg(`on · ${nm} · ${cfg.whName || cfg.wh}`);
+    } else if (b.op === 'off') {
+      if (s.on) { s.on = false; s.offAt = now; s.offBy = by; s.offName = nm; lg(`off · ${nm}`); }
+    } else if (b.op === 'beat') {
+      if (!s.on || (b.at && +b.at !== s.at)) return { ok: false, state: { ...s, now } };
+      if (s.runner && s.runner.pc !== pc && now - s.runner.ts < 90000) return { ok: false, state: { ...s, now } }; // another PC runs it
+      if (s.runner && s.runner.pc !== pc) lg(`taken over by ${nm}'s PC`);
+      s.runner = { pc, name: nm, ts: now };
+      if (b.people && typeof b.people === 'object') s.people = b.people;
+      if (b.gone && typeof b.gone === 'object') s.gone = b.gone;
+      if (Array.isArray(b.log)) s.rlog = b.log.slice(-15);
+      if (JSON.stringify(s).length > 60000) { s.rlog = []; s.gone = {}; }
+    } else return { ok: false, err: 'op?' };
+    await this.ctx.storage.put('auto', s);
+    return { ok: true, state: { ...s, now } };
+  }
   // a PC says: I made this batch / I (un)assigned it
   async btReport(id, by, how) {
     const day = amsNow().slice(0, 10), k = `bt:${day}`, T = (await this.ctx.storage.get(k)) || { b: {} };
@@ -821,6 +851,12 @@ export default {
       if (url.pathname === '/shift') return json(await game(env).shift());
       if (url.pathname === '/study') return json(await game(env).study());
       if (url.pathname === '/blog') return json(await game(env).btView());
+      if (url.pathname === '/auto') {
+        if (req.method !== 'POST') return json(await game(env).autoGet());
+        const b = await req.json().catch(() => ({}));
+        if (!/^\d+$/.test(String(b.by || '')) || !b.pc) return json({ err: 'by + pc needed' }, 400);
+        return json(await game(env).autoOp(b));
+      }
       if (url.pathname === '/bmade' && req.method === 'POST') { const b = await req.json().catch(() => ({})); if (!/^\d+$/.test(String(b.id || '')) || !/^\d+$/.test(String(b.by || ''))) return json({ err: 'id + by needed' }, 400); return json(await game(env).btReport(String(b.id), String(b.by), String(b.how || 'made'))); }
       if (url.pathname === '/err' && req.method === 'POST') {
         const b = await req.json().catch(() => ({}));
