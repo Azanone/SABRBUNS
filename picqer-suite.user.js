@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.17
+// @version      4.18
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -2030,6 +2030,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.18', d: '4 Dec 2026', n: ['🤖 Auto batch only takes people who make a batch after it went on or are picking right now, and drops anyone who picked nothing for 15 min'] },
     { v: '4.17', d: '4 Dec 2026', n: ['🤖 Auto batch is for everyone in the warehouse: make a batch yourself → you get the next ones, out after 15 min not bound / not picked or when a shift leader cancels it', '🌐 Auto batch on / off is shared over every PC (↻ to check, turn off from anywhere)'] },
     { v: '4.16', d: '4 Dec 2026', n: ['🧹 Picklijsten vrijmaken works: every container of the batch is taken off its open picklist, the picklists are unbound again'] },
     { v: '4.15', d: '3 Dec 2026', n: ['📊 Batch study: aisles counted right (H1.G02 ≠ H1.G03)', '⏱️ Bind + new Setup column count from when the batch was made, up to 5 min setup is normal'] },
@@ -5520,11 +5521,28 @@
         const wid = autoWhId();
         if (!wid) { autoErr = 'Pick the warehouse'; return; }
         const open = await openBatches();
-        if (GS) { // join: has a batch in this warehouse that auto didn't make
+        if (GS) {
+          // last pick per person from the worker (null = not reachable: then only new batches count, nobody dropped for it)
+          let act = null;
+          try { const j = await (await fetch(`${GS.url}/lastpick`, { credentials: 'omit', cache: 'no-store' })).json(); if (j && j.last) act = { last: j.last, skew: Date.now() - (+j.now || Date.now()) }; } catch (_) {}
+          const lastOf = (u) => (act && act.last[u] ? +act.last[u] + act.skew : 0);
+          const now = Date.now();
+          // out: nothing picked for 15 min (a fresh auto batch / just joined gets those 15 min first)
+          if (act) for (const [u, p] of [...autoPeople]) {
+            const m = autoMadeOf(u);
+            const ref = Math.max(lastOf(u), p.since || 0, m && m.id ? +m.at || 0 : 0);
+            if (now - ref >= AUTO_DROP_MS) autoDrop(u, 'nothing picked for 15 min');
+          }
+          // in: a batch in this warehouse that auto didn't make, made after auto went on, or they are picking right now
+          const onAt = (G && G.at) || autoOnAt;
           for (const b of open) {
             const uid = assigneeOf(b);
             if (!uid || autoPeople.has(uid) || SKIP_USERS.includes(uid) || String(b.idwarehouse) !== String(wid) || madeIds.has(String(b.idpicklist_batch))) continue;
-            autoPeople.set(uid, { since: Date.now() });
+            const made = Date.parse(String(b.created_at || '').replace(' ', 'T'));
+            const fresh = isFinite(made) && made >= onAt - 60000;
+            const picking = now - lastOf(uid) < 10 * 60000;
+            if (!fresh && !picking) continue;
+            autoPeople.set(uid, { since: now });
             autoGoneP.delete(uid); autoHalt.delete(uid);
             autoAddLog(`+ ${userName(uid)} (batch ${batchNr(b)}) · gets the next one automatically`);
           }
@@ -5655,8 +5673,8 @@
       const wid = autoWhId();
       if (!wid) { alert('Pick the warehouse first'); renderAuto(); return; }
       if (!confirm(`Auto batch ON for everyone in ${whNameOf(wid)}\n${[...shopsOpt].map(shopName).join(', ')} · exactly ${optMax} picklists per batch\n\n` +
-        'Someone makes or gets a batch there themselves → they are in: every time they picked everything, the next optimized batch gets made and given to them.\n' +
-        'Out again when an auto batch of theirs is not bound and not picked for 15 min, or a shift leader cancels it / takes it off them. Making a batch themselves = in again.\n\n' +
+        'Someone who makes or gets a batch there after this (or is picking right now) is in: every time they picked everything, the next optimized batch gets made and given to them.\n' +
+        'Out again after 15 min without picking anything, or when a shift leader cancels their auto batch / takes it off them. Making a batch themselves = in again.\n\n' +
         'It is on for every PC (any shift leader sees it and can turn it off). This PC runs it: keep a Picqer tab open here. Closed? Another PC with Picqer open takes over.')) return;
       if (!autoWh) { autoWh = wid; store.set('cb_auto_wh', wid); }
       const r = await gSend('on', { cfg: { wh: wid, whName: whNameOf(wid), shops: [...shopsOpt], max: optMax, be: beMode } });
