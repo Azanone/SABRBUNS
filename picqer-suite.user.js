@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.21
+// @version      4.22
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -281,7 +281,7 @@
       { k: 'unlink', label: 'Remove from batch', type: 'bool', def: true },
       { k: 'label', label: 'Print internal label with the error', type: 'bool', def: true },
       { k: 'assign', label: 'Assign to user', type: 'bool', def: true },
-      { k: 'assignTo', label: 'Assign to user id (internal label)', type: 'num', def: 25084 },
+      { k: 'assignTo', label: 'Assign to user id (Interne labels, fixed)', type: 'num', def: 25084 },
     ]},
     { id: 'addrFix', title: 'Address fixer', hint: 'SendCloud address / city too long', fields: [
       { k: 'addrMax', label: 'Max address line length', type: 'num', def: 40 },
@@ -308,14 +308,14 @@
       { k: 'showHint', label: 'Show "press Z" hint', type: 'bool', def: true },
     ]},
     { id: 'dayson', title: 'DAYSON open picklists', hint: 'button on the batches list', fields: [
-      { k: 'assignTo', label: 'Assign to user id', type: 'num', def: 29011 },
+      { k: 'assignTo', label: 'Assign to user id (DaysonGaria, fixed)', type: 'num', def: 29011 },
       { k: 'skipIfAlready', label: 'Skip if already assigned', type: 'bool', def: true },
       { k: 'concurrency', label: 'Parallel lookups', type: 'num', def: 5 },
       { k: 'pickedTags', label: 'Green tag on picklists that are picked but not closed', type: 'bool', def: true },
       { k: 'pickedOnlyPartial', label: 'Green tag: only half picked (leave out fully picked)', type: 'bool', def: true },
     ]},
     { id: 'zaplog', title: 'ZAP log (shared)', hint: 'used by ZAP + DAYSON', always: true, fields: [
-      { k: 'proxyIds', label: 'Proxy user ids (never count as picker)', type: 'list', def: ['36135', '29011', '29011', '16983'] },
+      { k: 'proxyIds', label: 'Proxy user ids (never count as picker)', type: 'list', def: ['36135', '29011', '25084', '16983'] },
       { k: 'cacheDays', label: 'Keep stats (days)', type: 'num', def: 7 },
       { k: 'postToChat', label: 'Post to chat', type: 'bool', def: true },
       { k: 'includeMissing', label: 'Missing lines in chat', type: 'bool', def: false },
@@ -545,6 +545,9 @@
     }
     // old "Auto print + auto next" switched off as a whole: keep both off
     if (saved.autoNext && saved.autoNext.enabled === false && saved.autoNext.goNext !== false) { out.autoNext.next = false; out.autoNext.printLabel = false; }
+    // fixed accounts, the same on every PC (an old saved value doesn't win): DaysonGaria + Interne labels
+    if (out.dayson) out.dayson.assignTo = 29011;
+    if (out.shipErr) out.shipErr.assignTo = 25084;
     return out;
   }
   const CFG = loadCfg(lsGet(LS_CFG_LAST, null));
@@ -2030,6 +2033,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.22', d: '6 Dec 2026', n: ['🔒 DaysonGaria (29011) and Interne labels (25084) are fixed on every PC, and never count as a picker'] },
     { v: '4.21', d: '6 Dec 2026', n: ['📊 Batch study: no more fake "gone", a batch is only removed when Picqer says it doesn\'t exist. Old gone ones get checked again', '⏱️ Bind / Setup now really count from when the batch was made (time zone fix), done time = when Picqer completed it'] },
     { v: '4.20', d: '6 Dec 2026', n: ['⏸ Auto batch: pause people (no new auto batches until ▶ resume, shared over every PC). Replaces ban'] },
     { v: '4.18', d: '4 Dec 2026', n: ['🤖 Auto batch only takes people who make a batch after it went on or are picking right now, and drops anyone who picked nothing for 15 min'] },
