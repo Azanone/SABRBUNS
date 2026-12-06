@@ -457,8 +457,14 @@ export class Game extends DurableObject {
       const cfg = { wh: String(c.wh || '').slice(0, 20), whName: String(c.whName || '').slice(0, 60), shops: (Array.isArray(c.shops) ? c.shops : []).slice(0, 200).filter((x) => /^\d+$/.test(String(x))).map(Number),
         max: Math.min(200, Math.max(2, +c.max || 15)), be: ['mix', 'no', 'only'].includes(c.be) ? c.be : 'mix' };
       if (!cfg.wh || !cfg.shops.length) return { ok: false, err: 'warehouse + shops needed', state: { ...s, now } };
-      s = { on: true, at: now, by, byName: nm, cfg, runner: { pc, name: nm, ts: now }, people: {}, gone: {}, rlog: [], log: s.log || [] };
+      s = { on: true, at: now, by, byName: nm, cfg, runner: { pc, name: nm, ts: now }, people: {}, gone: {}, rlog: [], log: s.log || [], ban: s.ban || {} };
       lg(`on · ${nm} · ${cfg.whName || cfg.wh}`);
+    } else if (b.op === 'ban') { // banned people never get auto batches (stays when auto goes off / on)
+      const u = String(b.uid || '');
+      if (!/^\d+$/.test(u)) return { ok: false, err: 'uid?' };
+      s.ban = s.ban || {};
+      if (b.on) { s.ban[u] = { name: String(b.uname || '').slice(0, 60), by: nm, at: now }; lg(`ban ${b.uname || u} · ${nm}`); }
+      else if (s.ban[u]) { delete s.ban[u]; lg(`unban ${b.uname || u} · ${nm}`); }
     } else if (b.op === 'off') {
       if (s.on) { s.on = false; s.offAt = now; s.offBy = by; s.offName = nm; lg(`off · ${nm}`); }
     } else if (b.op === 'beat') {

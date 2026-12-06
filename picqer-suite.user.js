@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.18
+// @version      4.19
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -2030,6 +2030,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.19', d: '6 Dec 2026', n: ['🚫 Auto batch: ban people so they never get auto batches (shared over every PC)'] },
     { v: '4.18', d: '4 Dec 2026', n: ['🤖 Auto batch only takes people who make a batch after it went on or are picking right now, and drops anyone who picked nothing for 15 min'] },
     { v: '4.17', d: '4 Dec 2026', n: ['🤖 Auto batch is for everyone in the warehouse: make a batch yourself → you get the next ones, out after 15 min not bound / not picked or when a shift leader cancels it', '🌐 Auto batch on / off is shared over every PC (↻ to check, turn off from anywhere)'] },
     { v: '4.16', d: '4 Dec 2026', n: ['🧹 Picklijsten vrijmaken works: every container of the batch is taken off its open picklist, the picklists are unbound again'] },
@@ -3988,6 +3989,7 @@
     const autoGoneP = new Map();   // uid -> { why, at } (dropped, shown for a while)
     const madeIds = new Set((store.get('cb_auto_madeids', []) || []).map(String)); // batches auto made (they never make someone join)
     const autoWho = () => (GS ? [...autoPeople.keys()] : autoUsers);
+    const banned = (u) => !!(G && G.ban && G.ban[String(u)]);
     if (GS) { autoOn = false; autoOnAt = 0; }
 
     const log = (msg) => { $log.style.display = 'block'; $log.textContent += msg + '\n'; $log.scrollTop = $log.scrollHeight; };
@@ -5533,11 +5535,12 @@
             const ref = Math.max(lastOf(u), p.since || 0, m && m.id ? +m.at || 0 : 0);
             if (now - ref >= AUTO_DROP_MS) autoDrop(u, 'nothing picked for 15 min');
           }
+          for (const u of [...autoPeople.keys()]) if (banned(u)) autoDrop(u, 'banned from auto batches');
           // in: a batch in this warehouse that auto didn't make, made after auto went on, or they are picking right now
           const onAt = (G && G.at) || autoOnAt;
           for (const b of open) {
             const uid = assigneeOf(b);
-            if (!uid || autoPeople.has(uid) || SKIP_USERS.includes(uid) || String(b.idwarehouse) !== String(wid) || madeIds.has(String(b.idpicklist_batch))) continue;
+            if (!uid || autoPeople.has(uid) || banned(uid) || SKIP_USERS.includes(uid) || String(b.idwarehouse) !== String(wid) || madeIds.has(String(b.idpicklist_batch))) continue;
             const made = Date.parse(String(b.created_at || '').replace(' ', 'T'));
             const fresh = isFinite(made) && made >= onAt - 60000;
             const picking = now - lastOf(uid) < 10 * 60000;
@@ -5683,6 +5686,14 @@
       setAutoOn(true);
       gApply(r.state);
     }
+    async function gBan(uid, on) {
+      if (on && !confirm(`Ban ${userName(uid)} from auto batches? (every PC, until unbanned)`)) { renderAuto(); return; }
+      const r = await gSend('ban', { uid: String(uid), uname: userName(uid), on: !!on });
+      if (!r || !r.ok) { alert('Could not save the ban' + (r && r.err ? `: ${r.err}` : ' (worker not reachable)')); return; }
+      G = { ...(G || {}), ban: r.state.ban || {} };
+      if (on) autoDrop(String(uid), 'banned from auto batches');
+      renderAuto();
+    }
     function autoDrop(uid, why) {
       if (!autoPeople.has(uid)) return;
       autoPeople.delete(uid); autoState.delete(uid); autoHalt.delete(uid);
@@ -5745,12 +5756,17 @@
             const skip = !halt && s.st === 'busy' && s.b && s.b.id
               ? `<button class="cb-auto-skip" data-act="autoskip" data-u="${esc(uid)}" data-b="${esc(s.b.id)}" data-nr="${esc(s.b.nr)}" title="Stuck (something can't be picked)? Count this batch as done so they get the next one">count as done</button>` : '';
             return `<div class="cb-auto-p"><span class="cb-auto-dot ${cls}"></span><b>${esc(userName(uid))}</b><span class="cb-auto-st${cls === 'bad' ? ' cb-warn' : ''}" title="${esc(txt)}">${esc(txt)}</span>${skip}` +
+              `<button class="cb-auto-x" data-act="autoban" data-u="${esc(uid)}" title="Ban: never gets auto batches (until unbanned)">🚫</button>` +
               `<button class="cb-auto-x" data-act="autodel" data-u="${esc(uid)}" title="Take out (in again when they make a batch themselves)">✕</button></div>`;
           });
         const goneSrc = remote ? Object.entries((G && G.gone) || {}) : [...autoGoneP];
         const gone = goneSrc.filter(([, g]) => g && Date.now() - g.at < 2 * 3600000).sort((a, b) => b[1].at - a[1].at).slice(0, 8)
           .map(([u, g]) => `<div class="cb-auto-p cb-muted"><span class="cb-auto-dot"></span><b>${esc(g.name || userName(u))}</b><span class="cb-auto-st" title="${esc(g.why)}">out ${esc(hm(g.at))} · ${esc(g.why)}</span></div>`);
-        return (rows.join('') || `<div class="cb-muted">${autoOn ? 'nobody yet · people join when they make or get a batch in this warehouse themselves' : 'off · when on, everyone who makes a batch in this warehouse gets the next ones automatically'}</div>`) + gone.join('');
+        const banList = Object.entries((G && G.ban) || {});
+        const banSel = `<select class="cb-sel cb-autoban"><option value="">${users ? '🚫 Ban someone' : 'Loading users…'}</option>` +
+          (users || []).filter((u) => !banned(u.id) && !SKIP_USERS.includes(u.id)).map((u) => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('') + '</select>';
+        const banHtml = `<div class="cb-auto-add">${banSel}${banList.map(([u, b]) => ` <span class="cb-chip" title="banned by ${esc(b.by || '?')} ${esc(hm(b.at))}">🚫 ${esc(b.name || userName(u))} <button class="cb-auto-x" data-act="autounban" data-u="${esc(u)}" title="Unban">✕</button></span>`).join('')}</div>`;
+        return banHtml + (rows.join('') || `<div class="cb-muted">${autoOn ? 'nobody yet · people join when they make or get a batch in this warehouse themselves' : 'off · when on, everyone who makes a batch in this warehouse gets the next ones automatically'}</div>`) + gone.join('');
       };
       const people = GS ? '' : autoUsers.map((uid) => {
         const halt = autoHalt.get(uid);
@@ -5802,6 +5818,8 @@
         autoState.delete(u);
         renderAuto();
         if (autoOn) autoKick(50);
+      } else if (el.dataset.act === 'autoban' || el.dataset.act === 'autounban') {
+        gBan(el.dataset.u, el.dataset.act === 'autoban');
       } else if (el.dataset.act === 'autodel' && GS) {
         autoDrop(el.dataset.u, 'taken out by hand');
         renderAuto();
@@ -5817,6 +5835,7 @@
     $auto.addEventListener('change', (e) => {
       const t = e.target;
       if (t.matches('.cb-bemode')) setBe(t.value);
+      else if (t.matches('.cb-autoban')) { const u = t.value; t.blur(); if (u) gBan(u, true); }
       else if (t.matches('.cb-autoadd')) {
         const u = t.value;
         t.blur();
