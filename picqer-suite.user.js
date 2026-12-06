@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.22
+// @version      4.23
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -2033,6 +2033,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.23', d: '6 Dec 2026', n: ['🏁 Milestones: 100 / 250 / 500 / 1k… picklists closed and 10 / 25 / 50 / 100… batches picked = coins + a crate (Stats tab)', '🎁 Opening a few crates at once looks right again'] },
     { v: '4.22', d: '6 Dec 2026', n: ['🔒 DaysonGaria (29011) and Interne labels (25084) are fixed on every PC, and never count as a picker'] },
     { v: '4.21', d: '6 Dec 2026', n: ['📊 Batch study: no more fake "gone", a batch is only removed when Picqer says it doesn\'t exist. Old gone ones get checked again', '⏱️ Bind / Setup now really count from when the batch was made (time zone fix), done time = when Picqer completed it'] },
     { v: '4.20', d: '6 Dec 2026', n: ['⏸ Auto batch: pause people (no new auto batches until ▶ resume, shared over every PC). Replaces ban'] },
@@ -7553,9 +7554,32 @@
           ${tile(t.n || 0, 'closed today')}${tile(fmt(t.points), 'points today')}${tile(`${t.multis || 0} / ${t.singles || 0}`, 'multi / single today')}${tile((t.kingMin || 0) + ' min', 'king today')}
           ${tile(fmt(p.pickPoints), 'pick points in total')}${tile(int(p.batches), 'batches in total')}${tile(fmt((p.pickToday || {}).points), 'pick points today')}${tile(int((p.pickToday || {}).batches), 'batches today')}
         </div>
+        ${msHtml(p.milestones)}
         <h3>Last days</h3>
         <div class="pf-week">${(p.week || []).map((w) => `<div title="${escHtml(w.day)} · ${fmt(w.points)} pts · ${w.n} closed"><i style="height:${Math.round(((w.points || 0) / maxW) * 48)}px"></i>${escHtml(w.day.slice(8, 10))}</div>`).join('')}</div>
         ${(p.owned || []).length ? `<div class="lb-meta" style="margin-top:10px">skins: ${p.owned.map(escHtml).join(', ')}</div>` : ''}`;
+    }
+    // milestones: a track per kind (picklists closed / batches picked), what you get at each, how far to the next
+    function msHtml(M) {
+      if (!M) return '';
+      const row = (kind, title, icon) => {
+        const x = M[kind];
+        if (!x || !x.list) return '';
+        const next = x.list.find((m) => !m.got);
+        const prev = [...x.list].reverse().find((m) => m.got);
+        const from = prev ? prev.m : 0, pct = next ? Math.max(0, Math.min(100, ((x.n - from) / (next.m - from)) * 100)) : 100;
+        return `<div class="ms-row"><div class="ms-h"><b>${icon} ${title}</b><span>${int(x.n)}${next ? ` · ${int(next.m - x.n)} to ${int(next.m)}` : ' · all done'}</span></div>
+          <div class="ms-bar"><i style="width:${pct.toFixed(1)}%"></i></div>
+          <div class="ms-list">${x.list.map((m) => `<div class="ms-m${m.got ? ' got' : m === next ? ' nx' : ''}" style="--r:${TIER_COL[m.tier] || '#94a3b8'}" title="${int(m.m)} ${title.toLowerCase()} · +${int(m.coins)} coins + ${escHtml(tierName(m.tier))} crate"><b>${m.m >= 1000 ? `${m.m / 1000}k` : m.m}</b><span>${m.got ? '✓' : `+${int(m.coins)}`}</span><i>${TIER_ICON[m.tier] || '📦'}</i></div>`).join('')}</div></div>`;
+      };
+      addStyle('pq-ms-st', `.ms-row{margin:6px 0 12px}.ms-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}.ms-h span{color:var(--mut,#64748b);font-size:12px}
+        .ms-bar{height:6px;border-radius:9px;background:rgba(148,163,184,.25);margin:6px 0 8px;overflow:hidden}.ms-bar i{display:block;height:100%;background:linear-gradient(90deg,#e4ae39,#f5c542);border-radius:9px}
+        .ms-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:6px}
+        .ms-m{border:1px solid color-mix(in srgb,var(--r) 45%,transparent);border-radius:10px;padding:5px 4px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:1px;opacity:.6;font-size:11px}
+        .ms-m b{font-size:13px}.ms-m span{color:var(--mut,#64748b);font-size:10.5px}.ms-m i{font-style:normal;font-size:14px}
+        .ms-m.got{opacity:1;background:color-mix(in srgb,var(--r) 14%,transparent)}.ms-m.got span{color:#16a34a;font-weight:800}
+        .ms-m.nx{opacity:1;box-shadow:0 0 0 2px var(--r)}`);
+      return `<h3>Milestones</h3>${row('picklists', 'Picklists closed', '📦')}${row('batches', 'Batches picked', '⛏️')}`;
     }
     async function loadTotals() {
       if (!URL_ || totBusy) return;
@@ -7620,7 +7644,7 @@
     // ---------- my profile (🪙 button at the top) ----------
     async function loadProfile() {
       if (!URL_ || !ME_ID) return null;
-      const r = await fetch(`${URL_}/profile?id=${encodeURIComponent(ME_ID)}&v=3.92`, { credentials: 'omit', cache: 'no-store' }); // v: this script knows the 3.92 pop-ups (daily login…)
+      const r = await fetch(`${URL_}/profile?id=${encodeURIComponent(ME_ID)}&v=4.23`, { credentials: 'omit', cache: 'no-store' }); // v: this script knows the pop-ups up to 4.23 (daily login, milestones…)
       const j = await r.json();
       if (!r.ok || j.err) throw new Error(j.err || `HTTP ${r.status}`);
       return setProf(j);
@@ -7947,11 +7971,12 @@
       @keyframes ivRays{from{transform:rotate(0) scale(.6)}to{transform:rotate(40deg) scale(1.1)}}
       .iv-ob{display:flex;gap:6px;width:100%} .iv-ob .buy{flex:1} .iv-ob .buy+.buy{flex:0 0 auto;padding-left:9px;padding-right:9px}
       .iv-all{margin-left:auto;font:700 11.5px system-ui,sans-serif;padding:4px 10px;border-radius:7px;border:1px solid #c7d2fe;background:#eef2ff;color:#4338ca;cursor:pointer}
-      .iv-multi{position:fixed;inset:0;z-index:2147483004;background:rgba(5,5,10,.86);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;color:#e2e8f0;font-family:system-ui,sans-serif}
+      .iv-multi{position:fixed!important;inset:0!important;margin:0!important;padding:16px!important;z-index:2147483004;background:rgba(5,5,10,.86);display:flex!important;flex-direction:column!important;flex-wrap:nowrap!important;align-items:center!important;justify-content:center!important;gap:18px;color:#e2e8f0;font-family:system-ui,sans-serif;text-align:center;box-sizing:border-box}
+      .iv-multi .mm-g{justify-content:center;max-width:calc(100vw - 32px)}
       .iv-multi .mm-t{font:800 20px system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#cbd5e1}
       .iv-multi .mm-g{display:grid;grid-template-columns:repeat(var(--n),auto);gap:14px}
       .iv-multi .mm-c{width:118px;height:150px;perspective:700px;animation:mmIn .45s cubic-bezier(.2,1.5,.4,1) both;animation-delay:calc(var(--i) * 70ms)}
-      .iv-multi.row .mm-c{width:140px;height:176px}
+      .iv-multi.mm-row .mm-c{width:140px;height:176px}
       .iv-multi .mm-in{position:relative;width:100%;height:100%;transition:transform .55s cubic-bezier(.3,1.3,.5,1);transform-style:preserve-3d}
       .iv-multi .mm-f,.iv-multi .mm-b{position:absolute;inset:0;border-radius:14px;backface-visibility:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:#0e0f18;border:1px solid color-mix(in srgb,var(--r) 70%,transparent);box-shadow:0 0 26px color-mix(in srgb,var(--r) 30%,transparent)}
       .iv-multi .mm-f b{color:var(--r);font:800 12px system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase}
@@ -8360,6 +8385,11 @@
       } else if (x.kind === 'teamq') {
         el.style.setProperty('--r', TIER_COL[x.tier] || '#10b981');
         el.innerHTML = `<div class="dp-box">🤝</div><div class="dp-t"><small>team quest done${x.wh ? ' · ' + escHtml(x.wh) : ''}</small><b>${escHtml(tierName(x.tier))} crate for everyone</b><span>${int(x.target)} picklists together</span></div>`;
+      } else if (x.kind === 'milestone') {
+        el.style.setProperty('--r', TIER_COL[x.tier] || '#e4ae39');
+        el.classList.add('t-legendary');
+        el.innerHTML = `<div class="dp-box">${x.what === 'batches' ? '⛏️' : '📦'}</div><div class="dp-t"><small>milestone</small><b>${int(x.n)} ${x.what === 'batches' ? 'batches picked' : 'picklists closed'}</b><span>+${int(x.coins)} coins · ${escHtml(tierName(x.tier))} crate</span></div>`;
+        open = 'inv';
       } else if (x.kind === 'err') {
         el.style.setProperty('--r', '#f59e0b');
         el.innerHTML = `<div class="dp-box">⚠️</div><div class="dp-t"><small>shipment error</small><b>+${fmt(x.pts)} pts</b><span>half the points, you did the work</span></div>`;
@@ -8546,7 +8576,7 @@
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const n = crates.length, big = n >= 5;
       const ov = document.createElement('div');
-      ov.className = `iv-multi ${big ? 'big' : 'row'}`;
+      ov.className = `iv-multi ${big ? 'mm-big' : 'mm-row'}`; // (not "row": Picqer's Bootstrap .row turned it into a flex row)
       ov.style.setProperty('--n', String(big ? Math.ceil(n / 2) : n));
       ov.innerHTML = `<div class="mm-t">${n} crates</div><div class="mm-g">${crates.map((c, i) => `<div class="mm-c" style="--r:${TIER_COL[c.tier] || '#94a3b8'};--i:${i}"><div class="mm-in"><div class="mm-f"><div class="mm-ic">${TIER_ICON[c.tier] || '📦'}</div><b>${escHtml(tierName(c.tier))}</b></div><div class="mm-b"></div></div></div>`).join('')}</div><div class="mm-res"></div>`;
       document.body.appendChild(ov);

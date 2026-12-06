@@ -258,6 +258,33 @@ function giveCrate(st, id, tier, now, rnd, pity, quiet) {
   if (!quiet && FEED_TIERS.includes(tier)) st.feed = (st.feed || []).concat({ at: now, id, tier }).slice(-20);
   return uid;
 }
+// ---------- milestones: X picklists closed / X batches picked in total → coins + a crate, once each ----------
+export const MILESTONES = {
+  picklists: [[100, 300, 'common'], [250, 600, 'uncommon'], [500, 1200, 'uncommon'], [1000, 2500, 'rare'], [2500, 5000, 'rare'], [5000, 10000, 'epic'], [10000, 25000, 'legendary'], [25000, 50000, 'legendary']],
+  batches: [[10, 300, 'common'], [25, 600, 'uncommon'], [50, 1200, 'uncommon'], [100, 2500, 'rare'], [250, 5000, 'rare'], [500, 10000, 'epic'], [1000, 25000, 'legendary'], [2500, 50000, 'legendary']],
+};
+function milestoneCheck(st, id, kind, now, rnd) {
+  const a = acct(st, id), n = a[kind] || 0;
+  a.ms = a.ms || {};
+  // the first time: the ones they were already past before milestones existed count as had (no flood of rewards)
+  if (!a.ms[kind]) a.ms[kind] = MILESTONES[kind].filter(([m]) => m < n).map(([m]) => m);
+  for (const [m, coins, tier] of MILESTONES[kind]) {
+    if (n < m || a.ms[kind].includes(m)) continue;
+    a.ms[kind].push(m);
+    a.coins = r3((a.coins || 0) + coins); // not frozen / not boosted: a fixed reward
+    giveCrate(st, id, tier, now, rnd, false, true);
+    a.news = (a.news || []).concat({ at: now, kind: 'milestone', what: kind, n: m, coins, tier }).slice(-20);
+    st.log = (st.log || []).concat({ at: now, id, what: `milestone ${m} ${kind}: +${coins} coins + ${tier} crate` }).slice(-50);
+  }
+}
+export function milestoneView(a) {
+  const out = {};
+  for (const [kind, list] of Object.entries(MILESTONES)) {
+    const n = a[kind] || 0, had = ((a.ms || {})[kind]) || list.filter(([m]) => m <= n).map(([m]) => m);
+    out[kind] = { n, list: list.map(([m, coins, tier]) => ({ m, coins, tier, got: had.includes(m) || n >= m })) };
+  }
+  return out;
+}
 function rollDrop(st, id, rolls, now, rnd) {
   const a = acct(st, id);
   const ev = evOf(st, now), luck = ev ? ev.luck : 1; // event: crates drop `luck` times as often
@@ -368,6 +395,7 @@ export function tick(st, rows, { now, min = 15, today, proxies = [], wh = '', wh
     const a = acct(st, id);
     a.wh = w; // the last warehouse they worked in
     earn(st, id, pt.pts, now); a.picklists++;
+    milestoneCheck(st, id, 'picklists', now, rnd);
     passXp(st, id, pt.multi * XP_MULTI + pt.single * XP_SINGLE, now, today, rnd);
     a.points = r3(a.points + pt.pts);
     rollDrop(st, id, 1, now, rnd);
@@ -460,13 +488,14 @@ export function profile(st, id, today, now = Date.now(), v = 0) {
     noSkins: !!a.noSkins, skinsOn: !!a.skinsOn,
     skin: a.skinOffUntil > now ? null : stolenOf(a, now) ? a.stolen.skin : a.skin, mySkin: a.skin, color: a.skinOffUntil > now ? null : stolenOf(a, now) ? a.stolen.color : a.color || null, stolen: stolenOf(a, now), myColor: a.color || null, kingTotal: a.kingTotal, kingBest: a.kingBest, picklists: a.picklists,
     pickPoints: a.pickPoints || 0, batches: a.batches || 0, pickToday: ((st.pdays || {})[today] || {})[id] || { batches: 0, locations: 0, items: 0, points: 0 },
-    inv: a.inv || [], news: (a.news || []).filter((x) => v >= 392 || !NEW_NEWS.includes(x.kind)), items: ITEMS, tiers: TIERS,
+    inv: a.inv || [], news: (a.news || []).filter((x) => (x.kind === 'milestone' ? v >= 423 : v >= 392 || !NEW_NEWS.includes(x.kind))), items: ITEMS, tiers: TIERS,
     deals: dealsOf(today), fx: { list: NAMEFX, owned: a.fxOwned || [], on: a.fx || null }, teamq: teamqView(st, today),
     effects: { frozenUntil: a.frozenUntil || 0, skinOffUntil: a.skinOffUntil || 0, boostUntil: a.boostUntil || 0, shieldUntil: a.shieldUntil || 0 },
     event: evPub(evOf(st, now)),
     pass: passView(a),
     quests: questView(st, id, today),
     ach: achView(a),
+    milestones: milestoneView(a),
     social: socialView(a),
     streak: { n: a.streak || 0, day: a.streakDay || null, best: a.streakBest || 0, goal: STREAK_GOAL, today: r3(dayTotal(st, today, id)) },
     pity: { dry: a.dry || 0, at: PITY, any: a.dryAny || 0, anyAt: ANY_PITY, soft: SOFT_AT }, cooldown: HIT_COOLDOWN, trades: tradesFor(st, id, now),
@@ -593,6 +622,7 @@ export function pickTick(st, batches, { now, today, proxies = [], main = '', rnd
     a.wh = w;
     a.pickPoints = r3((a.pickPoints || 0) + pt.points);
     a.batches = (a.batches || 0) + 1;
+    milestoneCheck(st, id, 'batches', now, rnd);
     earn(st, id, pt.points, now);
     passXp(st, id, pt.points * XP_PICK, now, today, rnd);
     st.precent.push({ id, at: now, points: pt.points, wh: w });
@@ -1234,7 +1264,7 @@ function annList(st, now) {
 }
 
 // ---------- 3.92: mystery shop · name effects · daily login · team quest · half points on a shipment error ----------
-const NEW_NEWS = ['login', 'teamq', 'err']; // pop-ups older scripts don't know (they don't get them)
+const NEW_NEWS = ['login', 'teamq', 'err', 'milestone']; // pop-ups older scripts don't know (they don't get them)
 const seeded = (str) => { let h = 1779033703 ^ str.length; for (let i = 0; i < str.length; i++) { h = Math.imul(h ^ str.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); } return () => { h = Math.imul(h ^ (h >>> 16), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; }; };
 // mystery shop: 3 skins a day with 20 / 30 / 40% off (sometimes 50), the same for everyone, new at midnight
 export function dealsOf(today) {
