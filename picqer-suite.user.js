@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.20
+// @version      4.21
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -1891,7 +1891,7 @@
         #pq-st table{width:100%;border-collapse:collapse;font-size:12px} #pq-st th{text-align:left;color:#64748b;font-weight:600;padding:5px 6px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
         #pq-st td{padding:5px 6px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums;white-space:nowrap} #pq-st td.n{text-align:right} #pq-st th.n{text-align:right}
         #pq-st .pc{font-weight:800;padding:1px 6px;border-radius:5px} #pq-st .pc.g{background:#dcfce7;color:#166534} #pq-st .pc.o{background:#fef3c7;color:#92400e} #pq-st .pc.b{background:#fee2e2;color:#991b1b}
-        #pq-st .st{font-size:11px;padding:1px 6px;border-radius:5px;background:#f1f5f9;color:#475569} #pq-st .st.picking{background:#e0e7ff;color:#3730a3} #pq-st .st.done{background:#dcfce7;color:#166534} #pq-st .st.given-back{background:#fee2e2;color:#991b1b}
+        #pq-st .st{font-size:11px;padding:1px 6px;border-radius:5px;background:#f1f5f9;color:#475569} #pq-st .st.picking{background:#e0e7ff;color:#3730a3} #pq-st .st.done{background:#dcfce7;color:#166534} #pq-st .st.given-back,#pq-st .st.removed{background:#fee2e2;color:#991b1b}
         #pq-st a{color:#4f46e5;text-decoration:none;font-weight:600} #pq-st .mut{color:#94a3b8} #pq-st .wrap{overflow:auto}
         #pq-st .err{color:#b91c1c;margin-top:8px}
         html.pq-dark #pq-st{background:#161a24;color:#e2e8f0} html.pq-dark #pq-st .k,html.pq-dark #pq-st .own{background:rgba(255,255,255,.05)}
@@ -1941,7 +1941,7 @@
           h += `<h3>People</h3><div class="wrap"><table><tr><th>Picker</th><th class="n">Batches</th><th class="n">vs target</th><th class="n">Bind</th><th class="n">Per stop</th></tr>${v.people.map((p) => `<tr><td>${escHtml(p.name)}</td><td class="n">${p.n}</td><td class="n"><span class="pc ${pctCls(p.ratio)}">${p.ratio == null ? '–' : Math.round(p.ratio) + '%'}</span></td><td class="n">${ss(p.bind)}</td><td class="n">${p.perStop == null ? '–' : p.perStop + ' s'}</td></tr>`).join('')}</table></div><div class="mut" style="font-size:11px;margin-top:4px">vs target: 100% = normal, under 100% = faster than normal</div>`;
         }
         h += `<h3>Batches</h3><div class="wrap"><table><tr><th>Batch</th><th>Picker</th><th></th><th class="n">Picklists</th><th class="n">Stops</th><th class="n">Items</th><th class="n">Aisles</th><th class="n" title="from when the batch was made">Bind</th><th class="n">→ 1st pick</th><th class="n" title="made → first pick · up to 5 min is normal">Setup</th><th class="n">Pick</th><th class="n">Pause</th><th class="n">Target</th><th class="n">Result</th></tr>
-          ${(v.rows || []).map((r) => { const p = r.ratio == null ? null : Math.round(r.ratio * 100); return `<tr><td><a href="${location.origin}/picklists/batches/${encodeURIComponent(r.id)}" target="_blank">${escHtml(r.nr)}</a>${r.whName && !v.wh ? ` <span class="mut">${escHtml(r.whName)}</span>` : ''}</td><td>${escHtml(r.name)}</td><td><span class="st ${r.state.replace(/\s+/g, '-')}">${r.state}${r.late ? ' <i class="mut" title="was already being picked when the study first saw it · not in the target">late</i>' : ''}${r.state === 'picking' && r.items ? ` ${Math.round((r.got / r.items) * 100)}%` : ''}</span></td>
+          ${(v.rows || []).map((r) => { const p = r.ratio == null ? null : Math.round(r.ratio * 100); return `<tr><td><a href="${location.origin}/picklists/batches/${encodeURIComponent(r.id)}" target="_blank">${escHtml(r.nr)}</a>${r.whName && !v.wh ? ` <span class="mut">${escHtml(r.whName)}</span>` : ''}</td><td>${escHtml(r.name)}</td><td><span class="st ${r.state.replace(/\s+/g, '-')}">${r.state}${r.late ? ' <i class="mut" title="not timed (already being picked when first seen, or finished without a pick being seen) · not in the target">untimed</i>' : ''}${r.state === 'picking' && r.items ? ` ${Math.round((r.got / r.items) * 100)}%` : ''}</span></td>
             <td class="n">${r.n}</td><td class="n">${r.stops}</td><td class="n">${r.items}</td><td class="n">${r.aisles}</td><td class="n">${r.preBound ? '<span class="mut" title="was bound already when it was given out">pre</span>' : ss(r.bind)}</td><td class="n">${ss(r.toFirst)}</td><td class="n"${r.setup > 300 ? ' style="color:#d97706;font-weight:700" title="over 5 min"' : ''}>${ss(r.setup)}</td><td class="n">${ss(r.active)}</td><td class="n">${r.pause ? ss(r.pause) : ''}</td>
             <td class="n">${r.target ? `${ss(r.target.typical)}` : '–'}</td><td class="n">${p == null ? '' : `<span class="pc ${pctCls(p)}">${p}%</span>`}</td></tr>`; }).join('')}</table></div>`;
         box.innerHTML = h;
@@ -2030,6 +2030,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.21', d: '6 Dec 2026', n: ['📊 Batch study: no more fake "gone", a batch is only removed when Picqer says it doesn\'t exist. Old gone ones get checked again', '⏱️ Bind / Setup now really count from when the batch was made (time zone fix), done time = when Picqer completed it'] },
     { v: '4.20', d: '6 Dec 2026', n: ['⏸ Auto batch: pause people (no new auto batches until ▶ resume, shared over every PC). Replaces ban'] },
     { v: '4.18', d: '4 Dec 2026', n: ['🤖 Auto batch only takes people who make a batch after it went on or are picking right now, and drops anyone who picked nothing for 15 min'] },
     { v: '4.17', d: '4 Dec 2026', n: ['🤖 Auto batch is for everyone in the warehouse: make a batch yourself → you get the next ones, out after 15 min not bound / not picked or when a shift leader cancels it', '🌐 Auto batch on / off is shared over every PC (↻ to check, turn off from anywhere)'] },

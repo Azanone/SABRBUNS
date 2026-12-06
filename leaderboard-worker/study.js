@@ -5,7 +5,17 @@
 import { NOT_PEOPLE } from './game.js';
 
 const PAUSE = 10 * 60; // a gap of 10+ min between two picks = a pause, not walking
-const ms = (s) => { const t = Date.parse(String(s || '').replace(' ', 'T')); return isFinite(t) ? t : null; };
+// Picqer times are Amsterdam wall clock ("2026-12-06 13:02:11"): the worker runs in UTC, so take the offset off
+const AMS = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const ms = (s) => {
+  const str = String(s || '').trim();
+  if (!str) return null;
+  if (/[zZ]|[+-]\d\d:?\d\d$/.test(str)) { const t = Date.parse(str); return isFinite(t) ? t : null; }
+  const u = Date.parse(str.replace(' ', 'T') + 'Z');
+  if (!isFinite(u)) return null;
+  const off = Date.parse(AMS.format(new Date(u)).replace(' ', 'T') + 'Z') - u; // +1 h winter, +2 h summer
+  return u - off;
+};
 // aisle: hall + aisle for TRL locations ("H1.G02.06" → H1.G02), else letters ("A12-03" → A) or the first number ("12-03-01" → 12)
 const aisleOf = (loc) => {
   const L = String(loc || '').trim();
@@ -61,21 +71,28 @@ export function studyTick(S, open, details, { now, proxies = [], quick = false }
     // still open + still someone on it (the list was just short / slow) = keep following, not gone
     const stillOpen = d && d.status === 'open' && whoOf(d);
     const left = !openIds.has(id) && !stillOpen;
-    if (left && !d) { // that last look failed: try again next time, give up after 4 tries
-      r.miss = (r.miss || 0) + 1;
-      if (r.miss >= 4) { if (r.got >= r.total && r.total > 0) r.end = r.last; else r.gone = t(now); }
+    if (d && d._404) { // Picqer says it doesn't exist anymore: really removed (all its picklists taken out)
+      if (r.got >= r.total && r.total > 0) r.end = r.last; else { r.gone = t(now); r.del = 1; }
       continue;
     }
+    if (left && !d) { // that last look failed (busy / rate limit): keep trying, ~10 min before giving up
+      r.miss = (r.miss || 0) + 1;
+      if (r.miss >= 40) { if (r.got >= r.total && r.total > 0) r.end = r.last; else r.gone = t(now); }
+      continue;
+    }
+    r.miss = 0;
     if (!d) continue;
     const s = look(d);
     const sec = t(now);
     if (left) {
       // finished (Picqer closes a batch when everything is picked): done now, the last locations too
       if ((s.total > 0 && s.items >= s.total) || d.status === 'completed') {
-        for (const [k, L] of Object.entries(s.locs)) { const o = (r.locs[k] = r.locs[k] || [L.need, null, L.skus]); if (o[1] == null) o[1] = sec; }
-        if (!r.first) r.first = sec;
+        // the end = when Picqer completed it (a slow last look doesn't make the batch slower)
+        const ca = ms(d.completed_at), endSec = ca && t(ca) <= sec && t(ca) >= (r.last || r.seen) ? t(ca) : sec;
+        for (const [k, L] of Object.entries(s.locs)) { const o = (r.locs[k] = r.locs[k] || [L.need, null, L.skus]); if (o[1] == null) o[1] = endSec; }
+        if (!r.first) { r.first = endSec; r.blind = 1; } // never saw a pick: done, but not timed
         if (!r.bound) r.bound = r.first;
-        r.got = s.total || r.got; r.total = s.total || r.total; r.end = sec; r.last = sec;
+        r.got = s.total || r.got; r.total = s.total || r.total; r.end = endSec; r.last = endSec;
       } else if (d.status === 'open' && !whoOf(d)) { // given back (nobody on it): gone after 2 min, someone may take it again
         r.unas = r.unas || sec;
         if (sec - r.unas >= 120) { r.got = s.items; r.gone = sec; r.back = 1; }
@@ -159,10 +176,10 @@ function rowOf(r) {
   const active = pick != null ? Math.max(0, pick - pause) : null;
   return {
     id: r.id, nr: r.nr, wh: r.wh, who: r.who, type: r.type, n: r.n, items, stops, skus, aisles,
-    state: r.end ? 'done' : r.gone ? (r.back ? 'given back' : 'gone') : r.first ? 'picking' : r.bound ? 'bound' : 'waiting', late: !!r.late, who2: r.who2 || null,
+    state: r.end ? 'done' : r.gone ? (r.back ? 'given back' : r.del ? 'removed' : 'gone') : r.first ? 'picking' : r.bound ? 'bound' : 'waiting', late: !!(r.late || r.blind), who2: r.who2 || null,
     seen: r.seen, preBound: !!r.preBound,
-    bind: r.late ? null : r.bound != null && !r.preBound ? Math.max(0, r.bound - start) : r.preBound ? 0 : null,
-    setup: r.late || !r.first ? null : Math.max(0, r.first - start), // made → first pick (cart ready: boxes in, full ones out)
+    bind: r.late || r.blind ? null : r.bound != null && !r.preBound ? Math.max(0, r.bound - start) : r.preBound ? 0 : null,
+    setup: r.late || r.blind || !r.first ? null : Math.max(0, r.first - start), // made → first pick (cart ready: boxes in, full ones out)
     toFirst: r.first && r.bound ? r.first - r.bound : null,
     pick, pause, active, total: r.end ? r.end - r.seen : null,
     got: r.got, gaps,
@@ -217,7 +234,7 @@ export function studyView(S, names = {}, whNames = {}) {
   rows.forEach((r) => { delete r.gaps; });
   return {
     on: !!S.on, want: S.want, wh: S.wh, whName: S.wh ? whNames[S.wh] || '' : '', started: S.started, ended: S.ended,
-    counts: { tracked: rows.length, done: rows.filter((r) => r.state === 'done').length, picking: rows.filter((r) => r.state === 'picking').length, waiting: rows.filter((r) => r.state === 'waiting' || r.state === 'bound').length, gone: rows.filter((r) => r.state === 'gone' || r.state === 'given back').length, late: rows.filter((r) => r.late).length },
+    counts: { tracked: rows.length, done: rows.filter((r) => r.state === 'done').length, picking: rows.filter((r) => r.state === 'picking').length, waiting: rows.filter((r) => r.state === 'waiting' || r.state === 'bound').length, gone: rows.filter((r) => r.state === 'gone' || r.state === 'given back' || r.state === 'removed').length, late: rows.filter((r) => r.late).length },
     model: model && { a: r1(model.a), b: r1(model.b), c: r1(model.c), kind: model.kind, good: r1(good), typical: r1(typical) },
     stats: {
       bind: { med: med(binds), p25: q(binds, 0.25), p75: q(binds, 0.75), n: binds.length },

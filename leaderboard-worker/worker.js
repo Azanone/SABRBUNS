@@ -29,7 +29,7 @@ async function picqer(env, path) {
   const r = await fetch(`${base}/api/v1${path}`, {
     headers: { Authorization: 'Basic ' + btoa(`${String(env.PICQER_KEY || '').trim()}:`), Accept: 'application/json', 'User-Agent': 'SABR Picqer Suite leaderboard' },
   });
-  if (!r.ok) throw new Error(`Picqer HTTP ${r.status}`);
+  if (!r.ok) { const e = new Error(`Picqer HTTP ${r.status}`); e.status = r.status; throw e; }
   return r.json();
 }
 // warehouses: names → Picqer ids (asked once per 6 h). A name matches the exact name, else a name that contains it.
@@ -345,22 +345,35 @@ export class Game extends DurableObject {
     const rawOpen = await batchList(env, 'open');
     await this.btTrack(rawOpen, now).catch((e) => console.log('btrack', e.message));
     const open = rawOpen.filter((b) => b.status === 'open' && b.assigned_to);
-    const due = liveDue(await this.ctx.storage.get('live'), open, now, 60);
+    const openSet = new Set(open.map((b) => String(b.idpicklist_batch)));
     // batch study: the followed batches are read every cycle (15 s), also when they are quiet
-    const S = await this.studyLoad(false);
+    let S = await this.studyLoad(false);
+    if (S && S.on && !S.rev1) { // once: the ones marked gone by too few last looks (4.13-4.20) get looked at again
+      S = await this.studyLoad(true);
+      for (const id of S.order) { const r = S.b[id]; if (r && r.gone && !r.back && r.seen) { r.gone = null; r.miss = 0; delete (S.fin || {})[id]; } }
+      S.rev1 = 1; S._migrate = true;
+    }
+    // first: followed batches that left the open list, read them to see how they ended (done or removed)
+    const due = [];
+    for (const id of studyActive(S)) if (!openSet.has(id) && due.length < 30) due.push({ idpicklist_batch: id, _left: 1 });
+    const dueIds0 = new Set(due.map((b) => String(b.idpicklist_batch)));
+    for (const b of liveDue(await this.ctx.storage.get('live'), open, now, 60)) if (!dueIds0.has(String(b.idpicklist_batch)) && due.length < 70) due.push(b);
     const want = new Set(studyActive(S));
     if (S && S.on && S.order.length < S.want) open.forEach((b) => { if (!S.b[String(b.idpicklist_batch)] && !S.skip[String(b.idpicklist_batch)]) want.add(String(b.idpicklist_batch)); });
     const dueIds = new Set(due.map((b) => String(b.idpicklist_batch)));
-    open.forEach((b) => { if (want.has(String(b.idpicklist_batch)) && !dueIds.has(String(b.idpicklist_batch)) && due.length < 90) due.push(b); });
-    // followed batches that left the open list: read them one last time to see how they ended (done or removed)
-    const openSet = new Set(open.map((b) => String(b.idpicklist_batch)));
-    for (const id of studyActive(S)) if (!openSet.has(id) && due.length < 100) due.push({ idpicklist_batch: id });
+    open.forEach((b) => { if (want.has(String(b.idpicklist_batch)) && !dueIds.has(String(b.idpicklist_batch)) && due.length < 85) due.push(b); });
     const details = [];
-    // 6 at a time: one batch with all its products takes Picqer a few seconds
-    for (let i = 0; i < due.length; i += 6) {
-      const got = await Promise.all(due.slice(i, i + 6).map((b) => picqer(env, `/picklists/batches/${b.idpicklist_batch}`).catch((e) => { console.log('live batch', b.idpicklist_batch, e.message); return null; })));
+    // 6 at a time: one batch with all its products takes Picqer a few seconds. Rate limited (429): stop for this round
+    let limited = false;
+    for (let i = 0; i < due.length && !limited; i += 6) {
+      const got = await Promise.all(due.slice(i, i + 6).map((b) => picqer(env, `/picklists/batches/${b.idpicklist_batch}`).catch((e) => {
+        if (e.status === 429) limited = true;
+        if (e.status === 404 && b._left) return { idpicklist_batch: b.idpicklist_batch, _404: true };
+        console.log('live batch', b.idpicklist_batch, e.message); return null;
+      })));
       details.push(...got.filter(Boolean));
     }
+    if (limited) await this.ctx.storage.put('live429', now);
     await this.ctx.storage.put('liveTook', Date.now() - now);
     const L = liveTick(await this.ctx.storage.get('live'), open, details.filter((d) => openSet.has(String(d.idpicklist_batch))), { now, proxies: proxiesOf(env) }); // live board: only open batches
     await this.ctx.storage.put('live', L);
