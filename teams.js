@@ -57,7 +57,8 @@ window.PQ_TEAMS = {
         32254, // Stijn Laurijssens
         17545, // Sid Rietveld
         17155, // Najib El-Yakoubi
-        17157 // Thijs van der Wel
+        17157, // Thijs van der Wel
+        37421 // Burhan Dagdeviren
       ]
     },
     {
@@ -65,8 +66,7 @@ window.PQ_TEAMS = {
       "allow": ["comboAlert", "replenish", "batchOpt", "zap", "dayson", "unpick", "leaderboard", "bulkSingles", "skins"],
       "users": [
         34266, // Ruben Groeneweg
-        37110, // Tobias Vaartmans
-        37421 // Burhan Dagdeviren
+        37110 // Tobias Vaartmans
       ]
     }
   ],
