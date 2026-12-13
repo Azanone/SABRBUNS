@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Warehouse Tools (TRL, 2nd warehouse)
 // @namespace    trl.picqer.warehouse
-// @version      1.0
+// @version      1.1
 // @description  For the other warehouse: yellow DAYSON batches + UNBOUND tags + "DAYSON alle gele", Unpick all, Picklijsten vrijmaken (unpick + free), Shift+B = M boxes (isolated picklists on a carton box, newest first).
 // @match        https://*.picqer.com/*
 // @run-at       document-idle
@@ -21,6 +21,7 @@
     dayson: 29011,     // DaysonGaria
     threshold: 3,      // 1..3 open picklists left = yellow (dayson)
     maxCheck: 50,      // batches with more picklists: no dayson check
+    singles: 10,       // singles batches: 1..10 open picklists left = dayson (any size)
     park: 192326207,   // closed picklist: containers get linked to it, so the open picklist is free again
   };
   const cfg = (() => { try { return { ...DEF, ...(JSON.parse(localStorage.getItem(LS_CFG) || '{}') || {}) }; } catch (_) { return { ...DEF }; } })();
@@ -160,6 +161,7 @@
     const q = [];
     const pump = () => { while (active < 6 && q.length) { active++; q.shift()().finally(() => { active--; pump(); }); } };
     const blue = new Map(); // batch id → { b, open } (the yellow ones)
+    const sing = new Map(); // singles batches with 1..10 open picklists left
 
     async function scan() {
       if (wid === null) wid = await whId().catch(() => '');
@@ -168,7 +170,8 @@
         const link = row.querySelector('a[href*="/picklists/batches/"]');
         if (!link || link.dataset.pqwh) return;
         link.dataset.pqwh = '1';
-        if (t.includes('Compleet') || t.includes('Geannuleerd') || t.toLowerCase().includes('singles')) return;
+        if (t.includes('Compleet') || t.includes('Geannuleerd')) return;
+        const single = t.toLowerCase().includes('singles');
         const id = (link.getAttribute('href').match(/\/picklists\/batches\/(\d+)/) || [])[1];
         if (!id) return;
         const ld = tag(link, 'SCANNING…', '#fde68a', '#713f12');
@@ -178,6 +181,13 @@
           if (!b || !Array.isArray(b.picklists)) return;
           if (wid && b.idwarehouse && String(b.idwarehouse) !== String(wid)) return; // other warehouse
           const open = openOf(b);
+          if (single || String(b.type || '').toLowerCase() === 'singles') { // singles: no letters / containers, no 50 limit
+            const day = open.length > 0 && open.length <= cfg.singles;
+            row.style.borderLeft = `6px solid ${day ? YELLOW : GREEN}`;
+            if (day) { tag(link, 'DAYSON SINGLES', YELLOW, '#422006', `${open.length} open picklist${open.length > 1 ? 's' : ''} left`); sing.set(id, { b, open }); }
+            else sing.delete(id);
+            return;
+          }
           const unbound = open.filter((p) => !String(p.alias || '').trim() || !p.picking_container).length;
           if (unbound) tag(link, `UNBOUND (${unbound})`, GRAY);
           const isDay = b.picklists.length <= cfg.maxCheck && open.length > 0 && open.length <= cfg.threshold;
@@ -189,13 +199,13 @@
       });
     }
 
-    async function all(btn) {
+    async function all(btn, from, what) {
       if (btn.disabled) return;
-      const list = [...blue.values()].filter(({ open }) => open.length);
-      if (!list.length) { toast('Geen gele (dayson) batches op deze pagina'); return; }
+      const list = [...from.values()].filter(({ open }) => open.length);
+      if (!list.length) { toast(`Geen ${what} op deze pagina`); return; }
       const pls = list.reduce((a, x) => a + x.open.length, 0);
       const part = list.reduce((a, x) => a + x.open.filter((p) => (+p.total_collected || 0) > 0).length, 0);
-      if (!confirm(`${list.length} gele batch(es) · ${pls} open picklist(s) naar Dayson Garia?\n\nBatches: ${list.map((x) => x.b.picklist_batchid || x.b.idpicklist_batch).join(', ')}${part ? `\n\nLet op: ${part} daarvan ${part > 1 ? 'zijn' : 'is'} al (deels) gepickt.` : ''}`)) return;
+      if (!confirm(`${list.length} ${what} · ${pls} open picklist(s) naar Dayson Garia?\n\nBatches: ${list.map((x) => x.b.picklist_batchid || x.b.idpicklist_batch).join(', ')}${part ? `\n\nLet op: ${part} daarvan ${part > 1 ? 'zijn' : 'is'} al (deels) gepickt.` : ''}`)) return;
       btn.disabled = true;
       let moved = 0;
       for (let k = 0; k < list.length; k++) {
@@ -211,14 +221,18 @@
       if (document.getElementById('pqwh-dayson-all')) return true;
       const ac = document.querySelector('.header-actions') || document.querySelector('.page-heading, .page-title');
       if (!ac) return false;
-      const b = document.createElement('button');
-      b.id = 'pqwh-dayson-all';
-      b.className = 'btn';
-      b.title = `Alle gele batches op deze pagina (1 tot ${cfg.threshold} open picklists): de open picklists naar Dayson Garia`;
-      b.setAttribute('style', `background:${YELLOW}!important;color:#422006!important;margin-left:10px;font-weight:bold;border:none;padding:6px 16px;cursor:pointer`);
-      b.textContent = 'DAYSON alle gele';
-      b.onclick = (e) => { e.preventDefault(); all(b); };
-      ac.appendChild(b);
+      const mk = (id, text, title, from, what) => {
+        const b = document.createElement('button');
+        b.id = id;
+        b.className = 'btn';
+        b.title = title;
+        b.setAttribute('style', `background:${YELLOW}!important;color:#422006!important;margin-left:10px;font-weight:bold;border:none;padding:6px 16px;cursor:pointer`);
+        b.textContent = text;
+        b.onclick = (e) => { e.preventDefault(); all(b, from, what); };
+        ac.appendChild(b);
+      };
+      mk('pqwh-dayson-all', 'DAYSON alle gele', `Alle gele batches op deze pagina (1 tot ${cfg.threshold} open picklists): de open picklists naar Dayson Garia`, blue, 'gele batch(es)');
+      mk('pqwh-dayson-sing', 'DAYSON singles', `Alle singles batches op deze pagina met 1 tot ${cfg.singles} open picklists: die picklists naar Dayson Garia`, sing, 'singles batch(es)');
       return true;
     }
     scan();
@@ -348,6 +362,7 @@
     if (showSet) h += `<div class="set">
       <span>Warehouse</span><select data-c="wh"><option value="">auto (Barnsteen)</option>${whs.map((w) => `<option value="${w.idwarehouse}"${String(cfg.wh) === String(w.idwarehouse) ? ' selected' : ''}>${esc(w.name)}</option>`).join('')}</select>
       <span>Dayson bij</span><span><input data-c="threshold" type="number" min="1" max="10" value="${cfg.threshold}" style="width:70px"> open picklists of minder (geel)</span>
+      <span>Dayson singles bij</span><span><input data-c="singles" type="number" min="1" max="50" value="${cfg.singles}" style="width:70px"> open picklists of minder</span>
       <span>Dayson check tot</span><span><input data-c="maxCheck" type="number" min="5" max="500" value="${cfg.maxCheck}" style="width:70px"> picklists per batch</span>
       <span>Gesloten picklijst</span><span><input data-c="park" type="number" value="${cfg.park}" style="width:130px"> <span class="mut">containers worden hieraan gekoppeld</span></span></div>`;
     const info = busy ? esc(prog) : data ? `gecheckt ${hm(data.at)} · ${esc(data.whName || 'alle warehouses')} · ${data.nOpen} open · ${data.nFree} zonder batch gecheckt` : '';
