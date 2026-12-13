@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.23
+// @version      4.24
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -1876,6 +1876,8 @@
     if (URL_) {
       const ss = (x) => { if (x == null || !isFinite(x)) return '–'; x = Math.round(x); const h = Math.floor(x / 3600), m = Math.floor((x % 3600) / 60), sec = x % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}` : `${m}:${String(sec).padStart(2, '0')}`; };
       const pctCls = (p) => (p == null ? '' : p <= 90 ? 'g' : p <= 110 ? 'o' : 'b');
+      // bind: under 2 min good, 5-9 min good too (optimized batches: boxes in, full ones out), 2-5 so-so, over 9 bad
+      const bindCls = (x) => (x == null ? '' : x < 120 || (x >= 300 && x <= 540) ? 'ok' : x > 540 ? 'bad' : 'meh');
       let stTimer = null, stData = null, stMsg = '';
       addStyle('pq-st-style', `
         #pq-st-ov{position:fixed;inset:0;z-index:100003;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow:auto;font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -1894,7 +1896,7 @@
         #pq-st table{width:100%;border-collapse:collapse;font-size:12px} #pq-st th{text-align:left;color:#64748b;font-weight:600;padding:5px 6px;border-bottom:1px solid #e2e8f0;white-space:nowrap}
         #pq-st td{padding:5px 6px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums;white-space:nowrap} #pq-st td.n{text-align:right} #pq-st th.n{text-align:right}
         #pq-st .pc{font-weight:800;padding:1px 6px;border-radius:5px} #pq-st .pc.g{background:#dcfce7;color:#166534} #pq-st .pc.o{background:#fef3c7;color:#92400e} #pq-st .pc.b{background:#fee2e2;color:#991b1b}
-        #pq-st .st{font-size:11px;padding:1px 6px;border-radius:5px;background:#f1f5f9;color:#475569} #pq-st .st.picking{background:#e0e7ff;color:#3730a3} #pq-st .st.done{background:#dcfce7;color:#166534} #pq-st .st.given-back,#pq-st .st.removed{background:#fee2e2;color:#991b1b}
+        #pq-st .st{font-size:11px;padding:1px 6px;border-radius:5px;background:#f1f5f9;color:#475569} #pq-st .st.picking{background:#e0e7ff;color:#3730a3} #pq-st .st.done{background:#dcfce7;color:#166534} #pq-st td .ok{color:#16a34a;font-weight:700} #pq-st td .meh{color:#d97706;font-weight:700} #pq-st td .bad{color:#dc2626;font-weight:700} #pq-st .st.given-back,#pq-st .st.removed{background:#fee2e2;color:#991b1b}
         #pq-st a{color:#4f46e5;text-decoration:none;font-weight:600} #pq-st .mut{color:#94a3b8} #pq-st .wrap{overflow:auto}
         #pq-st .err{color:#b91c1c;margin-top:8px}
         html.pq-dark #pq-st{background:#161a24;color:#e2e8f0} html.pq-dark #pq-st .k,html.pq-dark #pq-st .own{background:rgba(255,255,255,.05)}
@@ -1928,12 +1930,14 @@
         if (v.none) { box.innerHTML = h + `<p class="mut" style="margin-top:14px">Nothing followed yet.${own ? ' Start it above: from then on every batch that somebody gets is timed until everything is picked.' : ' Ahmad starts it.'}</p>`; return; }
         h += `<div class="kp">
           <div class="k"><b>${ss(st.bind && st.bind.med)}</b><span>made → bound (letters + containers)${st.bind && st.bind.n ? ` · ${ss(st.bind.p25)}–${ss(st.bind.p75)}` : ''}</span></div>
-          <div class="k"><b>${ss(st.toFirst)}</b><span>bound → first pick</span></div>
+          <div class="k"><b>${ss(st.toFirst)}</b><span>bound → first pick · has to be under 1:30${st.firstN ? ` · ${st.firstOk}/${st.firstN} ok` : ''}</span></div>
+          <div class="k"><b>${st.bindN ? `${st.bindOk}/${st.bindN}` : '–'}</b><span>bind ok (under 2 min, or 5–9 min)</span></div>
+          <div class="k"><b>${ss(st.maxGap)}</b><span>longest gap without a pick (median)${st.gapLong ? ` · ${st.gapLong} batch${st.gapLong > 1 ? 'es' : ''} with 3+ min` : ''}</span></div>
           <div class="k"><b>${ss(st.setup)}</b><span>made → first pick · up to 5 min is normal (boxes in, full ones out)${st.setupLong ? ` · ${st.setupLong} over 5 min` : ''}</span></div>
           <div class="k"><b>${st.perStop == null ? '–' : st.perStop + ' s'}</b><span>per stop (location)</span></div>
           <div class="k"><b>${st.perItem == null ? '–' : st.perItem + ' s'}</b><span>per item</span></div>
           <div class="k"><b>${st.gapSame == null ? '–' : st.gapSame + ' s'} · ${st.gapSwitch == null ? '–' : st.gapSwitch + ' s'}</b><span>stop → stop · same aisle · other aisle</span></div>
-          <div class="k"><b>${ss(st.active)}</b><span>pick time of a batch (${st.stops ?? '–'} stops) · ${st.pauses || 0} with a pause</span></div>
+          <div class="k"><b>${ss(st.active)}</b><span>pick time of a batch (${st.stops ?? '–'} stops) · breaks (12:00 · 15:30 · 17:45 · 21:00) don't count · ${st.pauses || 0} with a pause of 10+ min</span></div>
         </div>`;
         h += m ? `<div class="tg">🎯 <b class="f">Target = ${m.a ? `${ss(m.a)} + ` : ''}${m.b} s per stop${m.c ? ` + ${m.c} s per item` : ''}</b> <span class="mut">(${m.kind === 'fit' ? 'fitted on' : 'median of'} ${c.done} batches, pauses of 10+ min left out)</span><br>
             Good = <b>${Math.round((m.good || 1) * 100)}%</b> of that (what the best quarter does) · ${ex}<br>
@@ -1943,9 +1947,9 @@
         if ((v.people || []).length) {
           h += `<h3>People</h3><div class="wrap"><table><tr><th>Picker</th><th class="n">Batches</th><th class="n">vs target</th><th class="n">Bind</th><th class="n">Per stop</th></tr>${v.people.map((p) => `<tr><td>${escHtml(p.name)}</td><td class="n">${p.n}</td><td class="n"><span class="pc ${pctCls(p.ratio)}">${p.ratio == null ? '–' : Math.round(p.ratio) + '%'}</span></td><td class="n">${ss(p.bind)}</td><td class="n">${p.perStop == null ? '–' : p.perStop + ' s'}</td></tr>`).join('')}</table></div><div class="mut" style="font-size:11px;margin-top:4px">vs target: 100% = normal, under 100% = faster than normal</div>`;
         }
-        h += `<h3>Batches</h3><div class="wrap"><table><tr><th>Batch</th><th>Picker</th><th></th><th class="n">Picklists</th><th class="n">Stops</th><th class="n">Items</th><th class="n">Aisles</th><th class="n" title="from when the batch was made">Bind</th><th class="n">→ 1st pick</th><th class="n" title="made → first pick · up to 5 min is normal">Setup</th><th class="n">Pick</th><th class="n">Pause</th><th class="n">Target</th><th class="n">Result</th></tr>
+        h += `<h3>Batches</h3><div class="wrap"><table><tr><th>Batch</th><th>Picker</th><th></th><th class="n">Picklists</th><th class="n">Stops</th><th class="n">Items</th><th class="n">Aisles</th><th class="n" title="from when the batch was made">Bind</th><th class="n">→ 1st pick</th><th class="n" title="made → first pick · up to 5 min is normal">Setup</th><th class="n" title="break time + pauses of 10+ min taken out">Pick</th><th class="n" title="longest time without a pick · 3+ min orange · 5+ min red">Longest gap</th><th class="n" title="break time (12:00, 15:30, 17:45, 21:00) + pauses of 10+ min, not in pick time">Break</th><th class="n">Target</th><th class="n">Result</th></tr>
           ${(v.rows || []).map((r) => { const p = r.ratio == null ? null : Math.round(r.ratio * 100); return `<tr><td><a href="${location.origin}/picklists/batches/${encodeURIComponent(r.id)}" target="_blank">${escHtml(r.nr)}</a>${r.whName && !v.wh ? ` <span class="mut">${escHtml(r.whName)}</span>` : ''}</td><td>${escHtml(r.name)}</td><td><span class="st ${r.state.replace(/\s+/g, '-')}">${r.state}${r.late ? ' <i class="mut" title="not timed (already being picked when first seen, or finished without a pick being seen) · not in the target">untimed</i>' : ''}${r.state === 'picking' && r.items ? ` ${Math.round((r.got / r.items) * 100)}%` : ''}</span></td>
-            <td class="n">${r.n}</td><td class="n">${r.stops}</td><td class="n">${r.items}</td><td class="n">${r.aisles}</td><td class="n">${r.preBound ? '<span class="mut" title="was bound already when it was given out">pre</span>' : ss(r.bind)}</td><td class="n">${ss(r.toFirst)}</td><td class="n"${r.setup > 300 ? ' style="color:#d97706;font-weight:700" title="over 5 min"' : ''}>${ss(r.setup)}</td><td class="n">${ss(r.active)}</td><td class="n">${r.pause ? ss(r.pause) : ''}</td>
+            <td class="n">${r.n}</td><td class="n">${r.stops}</td><td class="n">${r.items}</td><td class="n">${r.aisles}</td><td class="n">${r.preBound ? '<span class="mut" title="was bound already when it was given out">pre</span>' : `<span class="${bindCls(r.bind)}">${ss(r.bind)}</span>`}</td><td class="n"><span class="${r.toFirst == null ? '' : r.toFirst < 90 ? 'ok' : 'bad'}" title="has to be under 1:30">${ss(r.toFirst)}</span></td><td class="n"${r.setup > 300 ? ' style="color:#d97706;font-weight:700" title="over 5 min"' : ''}>${ss(r.setup)}</td><td class="n">${ss(r.active)}</td><td class="n"><span class="${r.maxGap == null ? '' : r.maxGap >= 300 ? 'bad' : r.maxGap >= 180 ? 'meh' : ''}" title="longest time without a pick${r.maxGapAt ? ' · from ' + new Date(r.maxGapAt * 1000).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : ''} (breaks not counted)">${r.maxGap == null ? '–' : ss(r.maxGap)}</span></td><td class="n">${r.brk || r.pause ? `<span class="mut" title="break time${r.pause ? ' + pauses of 10+ min' : ''}, not in pick time">${ss((r.brk || 0) + (r.pause || 0))}</span>` : ''}</td>
             <td class="n">${r.target ? `${ss(r.target.typical)}` : '–'}</td><td class="n">${p == null ? '' : `<span class="pc ${pctCls(p)}">${p}%</span>`}</td></tr>`; }).join('')}</table></div>`;
         box.innerHTML = h;
       }
@@ -2033,6 +2037,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.24', d: '13 Dec 2026', n: ['📊 Batch study: bind green under 2 min or 5–9 min, first pick has to be under 1:30, new Longest gap column', '☕ Breaks (12:00–12:30, 15:30–15:45, 17:45–18:00, 21:00–21:30) never count in the study'] },
     { v: '4.23', d: '6 Dec 2026', n: ['🏁 Milestones: 100 / 250 / 500 / 1k… picklists closed and 10 / 25 / 50 / 100… batches picked = coins + a crate (Stats tab)', '🎁 Opening a few crates at once looks right again'] },
     { v: '4.22', d: '6 Dec 2026', n: ['🔒 DaysonGaria (29011) and Interne labels (25084) are fixed on every PC, and never count as a picker'] },
     { v: '4.21', d: '6 Dec 2026', n: ['📊 Batch study: no more fake "gone", a batch is only removed when Picqer says it doesn\'t exist. Old gone ones get checked again', '⏱️ Bind / Setup now really count from when the batch was made (time zone fix), done time = when Picqer completed it'] },

@@ -156,32 +156,53 @@ export function studyTick(S, open, details, { now, proxies = [], quick = false }
   return S;
 }
 
+// break times for everyone (Amsterdam): this time never counts, not for bind, first pick, pick or gaps
+const BREAKS = [['12:00', '12:30'], ['15:30', '15:45'], ['17:45', '18:00'], ['21:00', '21:30']];
+const amsDay = (sec) => AMS.format(new Date(sec * 1000)).slice(0, 10);
+// seconds of break time between two moments (unix s)
+export function breakSec(a, b) {
+  if (a == null || b == null || b <= a) return 0;
+  let tot = 0;
+  const days = new Set([amsDay(a), amsDay(b)]);
+  for (const d of days) for (const [f, u] of BREAKS) {
+    const s0 = ms(`${d} ${f}:00`) / 1000, s1 = ms(`${d} ${u}:00`) / 1000;
+    tot += Math.max(0, Math.min(b, s1) - Math.max(a, s0));
+  }
+  return tot;
+}
+const net = (a, b) => (a == null || b == null ? null : Math.max(0, b - a - breakSec(a, b)));
+
 // one batch → its numbers
 function rowOf(r) {
   const locs = Object.entries(r.locs).map(([k, v]) => ({ k, need: v[0], at: v[1], skus: v[2] }));
   const stops = locs.length, items = r.total, skus = locs.reduce((a, l) => a + l.skus, 0);
   const aisles = new Set(locs.map((l) => aisleOf(l.k))).size;
   const done = locs.filter((l) => l.at != null).sort((a, b) => a.at - b.at);
-  // gaps between finished locations (15 s resolution); gaps of 10+ min are pauses
+  // gaps between picks (finished locations, 15 s resolution), break time taken out. 10+ min = a pause (not in pick time)
   const gaps = [];
-  let pause = 0;
-  for (let i = 1; i < done.length; i++) {
-    const g = done[i].at - done[i - 1].at;
+  let pause = 0, maxGap = 0, maxGapAt = null;
+  const marks = (r.first != null ? [{ at: r.first, k: null }] : []).concat(done);
+  for (let i = 1; i < marks.length; i++) {
+    const g = net(marks[i - 1].at, marks[i].at);
+    if (g > maxGap) { maxGap = g; maxGapAt = marks[i - 1].at; }
+    if (i === 1 && r.first != null) continue; // first pick → first full stop: not a stop-to-stop walk
     if (g >= PAUSE) { pause += g; continue; }
-    gaps.push({ g, sw: aisleOf(done[i].k) !== aisleOf(done[i - 1].k) });
+    gaps.push({ g, sw: aisleOf(marks[i].k) !== aisleOf(marks[i - 1].k) });
   }
   const pick = r.end && r.first ? r.end - r.first : null;
+  const brk = r.first != null ? breakSec(r.first, r.end || r.last || r.first) : 0; // break time while picking
   // start = when the batch was made (pickers make their own: binding counts from there), else first seen
   const start = r.created && r.created <= r.seen && r.seen - r.created <= 15 * 60 ? r.created : r.seen;
-  const active = pick != null ? Math.max(0, pick - pause) : null;
+  const active = pick != null ? Math.max(0, pick - brk - pause) : null;
   return {
     id: r.id, nr: r.nr, wh: r.wh, who: r.who, type: r.type, n: r.n, items, stops, skus, aisles,
     state: r.end ? 'done' : r.gone ? (r.back ? 'given back' : r.del ? 'removed' : 'gone') : r.first ? 'picking' : r.bound ? 'bound' : 'waiting', late: !!(r.late || r.blind), who2: r.who2 || null,
     seen: r.seen, preBound: !!r.preBound,
-    bind: r.late || r.blind ? null : r.bound != null && !r.preBound ? Math.max(0, r.bound - start) : r.preBound ? 0 : null,
-    setup: r.late || r.blind || !r.first ? null : Math.max(0, r.first - start), // made → first pick (cart ready: boxes in, full ones out)
-    toFirst: r.first && r.bound ? r.first - r.bound : null,
-    pick, pause, active, total: r.end ? r.end - r.seen : null,
+    bind: r.late || r.blind ? null : r.bound != null && !r.preBound ? net(start, Math.max(start, r.bound)) : r.preBound ? 0 : null,
+    setup: r.late || r.blind || !r.first ? null : net(start, Math.max(start, r.first)), // made → first pick (cart ready: boxes in, full ones out)
+    toFirst: r.first && r.bound ? net(r.bound, Math.max(r.bound, r.first)) : null,
+    pick, pause, brk, active, total: r.end ? r.end - r.seen : null,
+    maxGap: r.late || r.blind ? null : marks.length > 1 ? maxGap : null, maxGapAt, // longest stretch without a pick (toilet, chat…)
     got: r.got, gaps,
     perStop: active != null && stops ? active / stops : null, perItem: active != null && items ? active / items : null,
   };
@@ -242,6 +263,9 @@ export function studyView(S, names = {}, whNames = {}) {
       perStop: r1(med(done.map((r) => r.perStop))), perItem: r1(med(done.map((r) => r.perItem))),
       gapSame: r1(med(allGaps.filter((g) => !g.sw).map((g) => g.g))), gapSwitch: r1(med(allGaps.filter((g) => g.sw).map((g) => g.g))),
       pauses: done.filter((r) => r.pause > 0).length,
+      bindOk: done.filter((r) => r.bind != null && (r.bind < 120 || (r.bind >= 300 && r.bind <= 540))).length,
+      firstOk: done.filter((r) => r.toFirst != null && r.toFirst < 90).length, firstN: done.filter((r) => r.toFirst != null).length,
+      bindN: done.filter((r) => r.bind != null).length, gapLong: done.filter((r) => r.maxGap >= 180).length, maxGap: med(done.map((r) => r.maxGap)),
       stops: r1(med(done.map((r) => r.stops))), items: r1(med(done.map((r) => r.items))), active: med(done.map((r) => r.active)),
     },
     people: ppl,
