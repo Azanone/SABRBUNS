@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.24
+// @version      4.25
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -557,7 +557,7 @@
     for (const id of Object.keys(fresh)) { if (!CFG[id]) CFG[id] = {}; Object.assign(CFG[id], fresh[id]); }
   }
   // these used to stay on the PC: own product colors, the batcher's choices (tab, shops, snoozed, BE, max, who, auto batch people)
-  const X_KEYS = ['pqsuite_colors_local_v1', 'cb_tab', 'cb_shops', 'cb_snoozed', 'cb_opt_be', 'cb_opt_max', 'cb_opt_show', 'cb_assign', 'cb_gassign', 'cb_auto_users', 'cb_auto_wh', 'pqsuite_inv_sort_v1'];
+  const X_KEYS = ['pqsuite_colors_local_v1', 'cb_tab', 'cb_shops', 'cb_snoozed', 'cb_opt_be', 'cb_opt_max', 'cb_opt_show', 'cb_assign', 'cb_gassign', 'cb_gsize', 'cb_auto_users', 'cb_auto_wh', 'pqsuite_inv_sort_v1'];
   function xRead() { const x = {}; for (const k of X_KEYS) { try { const v = localStorage.getItem(k); if (v != null && v.length < 6000) x[k] = v; } catch (_) {} } return x; }
   function xWrite(x) { if (!x || typeof x !== 'object') return; for (const k of X_KEYS) { try { if (typeof x[k] === 'string') localStorage.setItem(k, x[k]); else localStorage.removeItem(k); } catch (_) {} } }
   function saveCfg(out) {
@@ -2037,6 +2037,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.25', d: '24 Dec 2026', n: ['📦 Grouped batch: choose the batch size (max picklists per batch). More than that = split into several MEGAMULTIs in the same order, empty = all in 1'] },
     { v: '4.24', d: '13 Dec 2026', n: ['📊 Batch study: bind green under 2 min or 5–9 min, first pick has to be under 1:30, new Longest gap column', '☕ Breaks (12:00–12:30, 15:30–15:45, 17:45–18:00, 21:00–21:30) never count in the study'] },
     { v: '4.23', d: '6 Dec 2026', n: ['🏁 Milestones: 100 / 250 / 500 / 1k… picklists closed and 10 / 25 / 50 / 100… batches picked = coins + a crate (Stats tab)', '🎁 Opening a few crates at once looks right again'] },
     { v: '4.22', d: '6 Dec 2026', n: ['🔒 DaysonGaria (29011) and Interne labels (25084) are fixed on every PC, and never count as a picker'] },
@@ -4425,6 +4426,7 @@
       return best.ids;
     }
     const beFirst = () => store.get('cb_befirst', false) === true;
+    const gSize = () => Math.max(0, parseInt(store.get('cb_gsize', 0), 10) || 0); // max picklists per grouped batch, 0 = no limit
     function renderGrouped() {
       if (!lastGroups) return;
       const shopsLeft = shopOrder.filter((s) => inGrp(s) && orderedGroups(s).length);
@@ -4469,7 +4471,7 @@
       html += `<div class="cb-bar">
         <div class="cb-strip"></div>
         <div class="cb-barrow"><div class="cb-sum"></div>
-          <div class="cb-acts"><select class="cb-sel cb-gbe" title="Where the ${esc(HL_LABEL)} picklists go in the MEGAMULTI"><option value="last"${!beFirst() ? ' selected' : ''}>${esc(HL_LABEL)} last per combo</option><option value="first"${beFirst() ? ' selected' : ''}>${esc(HL_LABEL)} all first</option></select><select class="cb-sel cb-gassign" title="Who picks this MEGAMULTI">${assignOptions(gAssign)}</select><button class="cb-btn" data-act="opt">Optimize order</button><button class="cb-go" data-act="create">Create MEGAMULTI</button></div></div>
+          <div class="cb-acts"><select class="cb-sel cb-gbe" title="Where the ${esc(HL_LABEL)} picklists go in the MEGAMULTI"><option value="last"${!beFirst() ? ' selected' : ''}>${esc(HL_LABEL)} last per combo</option><option value="first"${beFirst() ? ' selected' : ''}>${esc(HL_LABEL)} all first</option></select><select class="cb-sel cb-gassign" title="Who picks this MEGAMULTI">${assignOptions(gAssign)}</select><span class="cb-maxsku" title="Max picklists per batch. Empty = everything in 1 batch. More picklists than this = split into several MEGAMULTI batches, in the same order"><input type="number" class="cb-gsize" min="1" max="999" placeholder="all" value="${esc(String(gSize() || ''))}"> per batch</span><button class="cb-btn" data-act="opt">Optimize order</button><button class="cb-go" data-act="create">Create MEGAMULTI</button></div></div>
       </div>`;
       $grouped.innerHTML = html;
       $grouped.querySelectorAll('[data-ind="1"]').forEach((el) => (el.indeterminate = true));
@@ -4514,6 +4516,8 @@
           `<div class="cb-shopskus">${perShop.map((x) => `<span style="--c:${colorOf.get(x.shop) || '#64748b'}"><i></i>${esc(shopName(x.shop))} <b>${x.skus}</b> SKU${x.skus === 1 ? '' : 's'}</span>`).join('')}` +
           `${perShop.length > 1 ? `<span class="cb-muted">${skuCount(seq)} SKUs total</span>` : ''}</div>`
         : '<span class="cb-muted">Tick combos or a whole shop</span>';
+      if (seq.length && gSize() && n > gSize()) $sum.insertAdjacentHTML('afterbegin', `<b>${Math.ceil(n / gSize())} batches</b> of max ${gSize()} · `);
+      go.textContent = seq.length && gSize() && n > gSize() ? `Create ${Math.ceil(n / gSize())} MEGAMULTIs` : 'Create MEGAMULTI';
       $strip.innerHTML = seq.map((g, i) => `<span class="cb-cube" style="--c:${colorOf.get(g.shop) || '#64748b'}${i && seq[i - 1].shop !== g.shop ? ';margin-left:10px' : ''}" title="${esc(shopName(g.shop))} · ${esc(comboLabel(g.items))}">${g.picklists.length}</span>`).join('');
       $strip.style.display = seq.length ? '' : 'none';
       let best = 0;
@@ -4539,6 +4543,7 @@
     $grouped.addEventListener('change', (e) => {
       if (e.target.matches('.cb-gassign')) { gAssign = e.target.value; store.set('cb_gassign', gAssign); }
       if (e.target.matches('.cb-gbe')) { store.set('cb_befirst', e.target.value === 'first'); refreshFooter(); }
+      if (e.target.matches('.cb-gsize')) { store.set('cb_gsize', Math.max(0, parseInt(e.target.value, 10) || 0)); refreshFooter(); }
     });
     $grouped.addEventListener('keydown', (e) => { // Enter in a max SKUs box = pick
       if (e.key === 'Enter' && e.target.matches('.cb-maxsku input')) { e.preventDefault(); $grouped.querySelector(`[data-act="maxsku"][data-shop="${e.target.dataset.shop}"]`)?.click(); }
@@ -4587,14 +4592,17 @@
       const nShops = new Set(seq.map((g) => g.shop)).size;
       // letter order: combo after combo, inside each combo the BE pick-up picklists last
       // or (option) every BE pick-up picklist first, so that is done, then the combos as usual
-      const plan = beFirst()
+      const fullPlan = beFirst()
         ? seq.flatMap((g) => g.picklists.filter(hasHlTag)).concat(seq.flatMap((g) => g.picklists.filter((p) => !hasHlTag(p))))
         : seq.flatMap((g) => g.picklists.filter((p) => !hasHlTag(p)).concat(g.picklists.filter(hasHlTag)));
-      const nBe = plan.filter(hasHlTag).length;
-      const nSnz = snzCount(plan);
-      if (!confirm(`Create 1 batch with ${total} picklists · ${seq.length} combos${nShops > 1 ? ` · ${nShops} shops` : ''}, in this order?` +
+      const size = gSize() && gSize() < fullPlan.length ? gSize() : fullPlan.length;
+      const chunks = [];
+      for (let i = 0; i < fullPlan.length; i += size) chunks.push(fullPlan.slice(i, i + size));
+      const nBeAll = fullPlan.filter(hasHlTag).length;
+      const nSnz = snzCount(fullPlan);
+      if (!confirm(`Create ${chunks.length > 1 ? `${chunks.length} batches (${chunks.map((c) => c.length).join(' + ')})` : '1 batch'} with ${total} picklists · ${seq.length} combos${nShops > 1 ? ` · ${nShops} shops` : ''}, in this order?` +
         `\nSKUs: ${shopSkus(seq).map((x) => `${shopName(x.shop)} ${x.skus}`).join(' · ')}` +
-        `${nBe ? `\n${nBe} ${HL_LABEL} picklist${nBe === 1 ? '' : 's'} ${beFirst() ? 'go first in the batch (all of them), then the combos' : 'go last in their combo'}` : ''}${snzNote(nSnz)}`)) return;
+        `${nBeAll ? `\n${nBeAll} ${HL_LABEL} picklist${nBeAll === 1 ? '' : 's'} ${beFirst() ? 'go first in the batch (all of them), then the combos' : 'go last in their combo'}` : ''}${snzNote(nSnz)}`)) return;
       busy = true;
       $scanBtn.disabled = true;
       $grouped.querySelectorAll('button, input').forEach((el) => (el.disabled = true));
@@ -4604,12 +4612,17 @@
       const comboOf = new Map();
       seq.forEach((g) => g.picklists.forEach((p) => comboOf.set(p.idpicklist, g)));
       const ref = (pid) => ((comboOf.get(pid) || { picklists: [] }).picklists.find((p) => p.idpicklist === pid) || {}).picklistid || pid;
-      const runs = [];
-      plan.forEach((p) => { const g = comboOf.get(p.idpicklist); if (runs[runs.length - 1] !== g) runs.push(g); });
       let batchId = null, batchNr = null;
+      const made = []; // chunks that became a batch: [{ nr, ids }]
       try {
-        await wakeUp(plan, (k, n) => { go.textContent = `Unsnoozing ${k}/${n}…`; });
-        go.textContent = 'Creating batch…';
+        await wakeUp(fullPlan, (k, n) => { go.textContent = `Unsnoozing ${k}/${n}…`; });
+        for (let ci = 0; ci < chunks.length; ci++) {
+        const plan = chunks[ci], total = plan.length, part = chunks.length > 1 ? ` (${ci + 1}/${chunks.length})` : '';
+        const nBe = plan.filter(hasHlTag).length;
+        const runs = [];
+        plan.forEach((p) => { const g = comboOf.get(p.idpicklist); if (runs[runs.length - 1] !== g) runs.push(g); });
+        batchId = null; batchNr = null;
+        go.textContent = `Creating batch${part}…`;
         // first call: the first run of 1 combo all at once
         let first = 1;
         while (first < plan.length && comboOf.get(plan[first].idpicklist) === runs[0] && hasHlTag(plan[first]) === hasHlTag(plan[0])) first++;
@@ -4621,8 +4634,9 @@
           try { await apiRetry('POST', `/picklists/batches/${batchId}/assign`, { iduser: Number(gAssign) }); log(`→ assigned to ${userName(gAssign)}`); }
           catch (e) { log(`⚠ assign failed: ${String(e.message).slice(0, 100)}`); }
         }
+        made.push({ nr: batchNr, ids: plan.map((p) => p.idpicklist) });
         let added = first;
-        log(`Batch ${batchNr} created · ${added} picklists`);
+        log(`Batch ${batchNr}${part} created · ${added} picklists`);
 
         // the rest in the planned order -> slots (A, B, C...) follow it, BE pick-up gets the last ones.
         // ONE BY ONE on purpose: adding several at the same time makes Picqer
@@ -4630,7 +4644,7 @@
         const failed = [];
         for (let k = first; k < plan.length; k++) {
           const pid = plan[k].idpicklist;
-          go.textContent = `Adding ${added}/${total}${hasHlTag(plan[k]) ? ` · ${HL_LABEL}` : ''} · ${secs()}s`;
+          go.textContent = `Adding ${added}/${total}${part}${hasHlTag(plan[k]) ? ` · ${HL_LABEL}` : ''} · ${secs()}s`;
           try { await apiRetry('POST', `/picklists/batches/${batchId}/picklists`, { idpicklist: pid }, { retry5xx: true }); }
           catch (e) { failed.push(pid); log(`✗ ${ref(pid)}: ${String(e.message).slice(0, 120)}`); }
           added++;
@@ -4682,14 +4696,16 @@
         }
         log(`✓ Batch ${batchNr} · ${inBatch}/${total} picklists · ${toMark.length} switches · ${seqChanges(runs)} product changes` +
           `${nBe ? ` · ${nBe} ${HL_LABEL} ${lastOk ? 'last in their combo' : 'NOT all last in their combo, check the batch'}` : ''} · ${secs()}s${failed.length ? ` · ${failed.length} failed` : ''}`);
+        }
       } catch (e) {
         log('✗ ' + e.message);
         alert('Failed: ' + e.message);
       } finally {
-        if (batchId) {
-          seq.forEach((g) => { g.used = true; g.usedLabel = `In batch ${batchNr}`; });
+        if (made.length === chunks.length) {
+          const label = made.length > 1 ? `In batches ${made.map((m) => m.nr).join(', ')}` : `In batch ${batchNr}`;
+          seq.forEach((g) => { g.used = true; g.usedLabel = label; });
           markTaken(seq.flatMap((g) => g.picklists.map((p) => p.idpicklist)));
-        }
+        } else if (made.length) markTaken(made.flatMap((m) => m.ids)); // stopped halfway: only what went in a batch
         busy = false;
         $scanBtn.disabled = false;
         renderSingles();
