@@ -24,7 +24,8 @@ window.PQ_TEAMS = {
         37129, // Steyn Rombout
         39213, // Ali Al- Turaim
         20815, // Finn Rietveld
-        21134 // Kian de Winter
+        21134, // Kian de Winter
+        32651 // Egehan Akali
       ]
     },
     {
@@ -32,7 +33,6 @@ window.PQ_TEAMS = {
       "allow": ["settings", "comboAlert", "replenish", "leaderboard", "autoNext", "truePickAll", "bulkSingles", "skins"],
       "users": [
         32602, // Emir Seme
-        42368, // Sharlton Matwirjo
         28469, // Dani Scheers
         34369, // Efe Yildrim
         42037, // Dardan Ujkani
@@ -43,8 +43,8 @@ window.PQ_TEAMS = {
         33243, // Pawel Struzynski
         39033, // Rezzan Mert
         36789, // Denis Tuchiu
-        32651, // Egehan Akali
-        41367 // Boran Cimen
+        41367, // Boran Cimen
+        18091 // Jacob Teffra
       ]
     },
     {
@@ -58,7 +58,8 @@ window.PQ_TEAMS = {
         17545, // Sid Rietveld
         17155, // Najib El-Yakoubi
         17157, // Thijs van der Wel
-        37421 // Burhan Dagdeviren
+        37421, // Burhan Dagdeviren
+        42368 // Sharlton Matwirjo
       ]
     },
     {
