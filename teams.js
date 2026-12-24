@@ -25,7 +25,8 @@ window.PQ_TEAMS = {
         39213, // Ali Al- Turaim
         20815, // Finn Rietveld
         21134, // Kian de Winter
-        32651 // Egehan Akali
+        32651, // Egehan Akali
+        36510 // Sedat Ozbasi
       ]
     },
     {
@@ -37,7 +38,6 @@ window.PQ_TEAMS = {
         34369, // Efe Yildrim
         42037, // Dardan Ujkani
         38669, // Ilayda Kafa
-        36510, // Sedat Ozbasi
         33116, // Mohamad Alamirat
         33562, // Abdullah Salem
         33243, // Pawel Struzynski
