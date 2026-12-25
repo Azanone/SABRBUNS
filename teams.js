@@ -31,7 +31,7 @@ window.PQ_TEAMS = {
     },
     {
       "name": "a",
-      "allow": ["settings", "comboAlert", "replenish", "unpick", "leaderboard", "autoNext", "truePickAll", "bulkSingles", "skins"],
+      "allow": ["settings", "comboAlert", "replenish", "addrFix", "zap", "unpick", "leaderboard", "autoNext", "truePickAll", "bulkSingles", "skins"],
       "users": [
         32602, // Emir Seme
         28469, // Dani Scheers
