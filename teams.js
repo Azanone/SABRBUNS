@@ -44,7 +44,8 @@ window.PQ_TEAMS = {
         39033, // Rezzan Mert
         36789, // Denis Tuchiu
         41367, // Boran Cimen
-        18091 // Jacob Teffra
+        18091, // Jacob Teffra
+        37110 // Tobias Vaartmans
       ]
     },
     {
@@ -66,8 +67,7 @@ window.PQ_TEAMS = {
       "name": "TS",
       "allow": ["comboAlert", "replenish", "batchOpt", "zap", "dayson", "unpick", "leaderboard", "bulkSingles", "skins"],
       "users": [
-        34266, // Ruben Groeneweg
-        37110 // Tobias Vaartmans
+        34266 // Ruben Groeneweg
       ]
     }
   ],
