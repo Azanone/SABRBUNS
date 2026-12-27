@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.25
+// @version      4.26
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -1324,7 +1324,38 @@
       const key = location.pathname + '|' + text;
       if (seen.has(key)) return;
       seen.add(key);
-      show(text);
+      check(text).then((t) => { if (t) show(t); });
+    }
+    // the comment can be old (a MEGAMULTI that was cancelled, the picklist now in another batch): check against the
+    // batch it is in NOW. Popup only if the products really change from the picklist before it, with the real change.
+    const PL_ID = (location.pathname.match(/^\/picklists\/(\d+)/) || [])[1];
+    async function check(text) {
+      if (!PL_ID) return text; // not a picklist page: as before
+      try {
+        const r = await fetch(`/api/v1/picklists/${PL_ID}`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+        if (!r.ok) return text;
+        const pl = await r.json();
+        if (!pl.idpicklist_batch) return null; // not in a batch anymore: nothing changes
+        const b = await batchJson(pl.idpicklist_batch, 15000);
+        const live = (b.picklists || []).filter((x) => x.status !== 'cancelled' && x.alias)
+          .sort((x, y) => x.alias.length - y.alias.length || x.alias.localeCompare(y.alias));
+        const i = live.findIndex((x) => String(x.idpicklist) === String(PL_ID));
+        if (i <= 0) return null; // first in the batch (or not found): no change before it
+        const prevId = String(live[i - 1].idpicklist), me = {}, prev = {}, names = {};
+        for (const pr of b.products || []) {
+          const code = String(pr.productcode || pr.idproduct);
+          names[code] = pr.name || code;
+          for (const x of pr.picklists || []) {
+            const id = String(x.idpicklist), a = +x.amount || 0;
+            if (id === String(PL_ID)) me[code] = (me[code] || 0) + a;
+            else if (id === prevId) prev[code] = (prev[code] || 0) + a;
+          }
+        }
+        const lines = [];
+        for (const c of Object.keys(me)) if (me[c] !== prev[c]) lines.push(`+ ${me[c]}x ${names[c]}`);
+        for (const c of Object.keys(prev)) if (me[c] !== prev[c]) lines.push(`- ${prev[c]}x ${names[c]}`);
+        return lines.length ? `${MARKER} ${lines.join(' ; ')}` : null; // same products as the one before = old comment
+      } catch (_) { return text; } // can't check: better a popup too many than one missed
     }
     // only look at what Picqer adds (a comment with the marker), not the whole page every second
     let maybe = document.body.textContent.indexOf(MARKER) !== -1;
@@ -1337,6 +1368,49 @@
       maybe = false;
       scan();
     }, 1000);
+  }
+
+  // ---------- MEGAMULTI progress bar on the picklist page (whoever packs it sees how far the batch is) ----------
+  function megaBarPicklist() {
+    const int = (x) => Math.floor(+x || 0).toLocaleString('nl-NL');
+    if (!/^\/picklists\/\d+/.test(location.pathname)) return;
+    const batchId = () => { const a = document.querySelector('.part-of-batch a[href*="/picklists/batches/"], .page-heading a[href*="/picklists/batches/"]'); return a && (a.getAttribute('href').match(/batches\/(\d+)/) || [])[1]; };
+    addStyle('pq-mm-style', `
+      #pq-mm{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:10px;padding:3px 24px;background:#fff;border-bottom:1px solid #e2e8f0;font:500 11px system-ui,sans-serif;color:#0f172a;line-height:16px}
+      #pq-mm b.t{font-weight:800;letter-spacing:.04em;color:#7c3aed;white-space:nowrap}
+      #pq-mm .mb{flex:1;height:6px;border-radius:999px;background:#ede9fe;position:relative;overflow:hidden;min-width:80px}
+      #pq-mm .mb i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,#8b5cf6,#6366f1);transition:width .6s}
+      #pq-mm .mb.ok i{background:#10b981}
+      #pq-mm span{white-space:nowrap;font-variant-numeric:tabular-nums} #pq-mm .mut{color:#64748b}
+      html.pq-dark #pq-mm{background:var(--th-bg,#0f1117);border-color:rgba(255,255,255,.08);color:#e2e8f0}
+      html.pq-dark #pq-mm .mb{background:rgba(255,255,255,.1)} html.pq-dark #pq-mm .mut{color:#94a3b8}
+      @media (max-width:700px){#pq-mm .mut{display:none}}`);
+    const known = {}; // batch id -> true/false (is it a MEGAMULTI)
+    async function tick() {
+      const id = batchId();
+      if (!id) { document.getElementById('pq-mm')?.remove(); return; }
+      if (known[id] === false) return;
+      let b = null;
+      try { b = await batchJson(id, 8000); } catch (_) { return; }
+      if (!b || !Array.isArray(b.picklists)) return;
+      if (known[id] == null) known[id] = /MEGAMULTI/i.test([b.title, b.display_title, b.name, b.description].filter(Boolean).join(' '));
+      if (!known[id]) { document.getElementById('pq-mm')?.remove(); return; }
+      const live = b.picklists.filter((p) => p.status !== 'cancelled');
+      const tot = live.reduce((a, p) => a + (+p.total_products || 0), 0), got = live.reduce((a, p) => a + Math.min(+p.total_collected || 0, +p.total_products || 0), 0);
+      const picked = live.filter((p) => p.status === 'closed' || ((+p.total_products || 0) > 0 && (+p.total_collected || 0) >= (+p.total_products || 0))).length;
+      const closed = live.filter((p) => p.status === 'closed').length;
+      const pct = tot ? Math.round((got / tot) * 100) : 0;
+      const me = live.find((p) => location.pathname.startsWith(`/picklists/${p.idpicklist}`));
+      let bar = document.getElementById('pq-mm');
+      if (!bar) { bar = document.createElement('div'); bar.id = 'pq-mm'; }
+      const host = document.querySelector('.layout-content');
+      if (host && bar.parentNode !== host) host.prepend(bar); else if (!host && !bar.parentNode) document.body.prepend(bar);
+      bar.title = `MEGAMULTI batch ${b.picklist_batchid || id} · ${picked} of ${live.length} picklists fully picked · ${closed} closed · ${got} of ${tot} items`;
+      bar.innerHTML = `<b class="t">MEGAMULTI</b><span>${int(closed)}/${int(live.length)} closed</span><div class="mb${closed >= live.length ? ' ok' : ''}"><i style="width:${live.length ? Math.round((closed / live.length) * 100) : 0}%"></i></div><span><b>${live.length ? Math.round((closed / live.length) * 100) : 0}%</b></span><span class="mut">${me && me.alias ? `this one: ${escHtml(me.alias)} · ` : ''}${int(picked)} picked · ${int(got)}/${int(tot)} items (${pct}%)</span>`;
+    }
+    setTimeout(tick, 800);
+    setInterval(() => { if (!document.hidden) tick(); }, 20000);
+    document.addEventListener('click', () => setTimeout(tick, 2000), true); // after closing / picking → fresh numbers
   }
 
   // ---------- BE Pick-up counter (team feature, until 23:00): open picklists with that tag, counts down live ----------
@@ -2037,6 +2111,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.26', d: '27 Dec 2026', n: ['📊 MEGAMULTI progress bar now also on the picklist page while you pack (closed / total, which letter you are on)', '🔔 Combo changed popup checks the batch the picklist is in now: no popup from old comments of a cancelled MEGAMULTI, and it shows the real change'] },
     { v: '4.25', d: '24 Dec 2026', n: ['📦 Grouped batch: choose the batch size (max picklists per batch). More than that = split into several MEGAMULTIs in the same order, empty = all in 1'] },
     { v: '4.24', d: '13 Dec 2026', n: ['📊 Batch study: bind green under 2 min or 5–9 min, first pick has to be under 1:30, new Longest gap column', '☕ Breaks (12:00–12:30, 15:30–15:45, 17:45–18:00, 21:00–21:30) never count in the study'] },
     { v: '4.23', d: '6 Dec 2026', n: ['🏁 Milestones: 100 / 250 / 500 / 1k… picklists closed and 10 / 25 / 50 / 100… batches picked = coins + a crate (Stats tab)', '🎁 Opening a few crates at once looks right again'] },
@@ -10770,6 +10845,7 @@
     if (use('addrFix')) safe('addrFix', addrFix);
     if (use('unpick')) safe('unpick', unpickAll);
     if (use('comboAlert')) safe('comboAlert', comboAlert);
+    if (use('comboAlert')) safe('megaBarPicklist', megaBarPicklist);
     if (on('upsellHide')) safe('upsellHide', upsellHide); // for everyone, no team needed
     safe('patchNotes', patchNotes); // for everyone
     safe('batchWatch', batchWatch); // for everyone: who made / gave back a batch
