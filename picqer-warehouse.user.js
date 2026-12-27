@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Warehouse Tools (TRL, 2nd warehouse)
 // @namespace    trl.picqer.warehouse
-// @version      1.1
+// @version      1.2
 // @description  For the other warehouse: yellow DAYSON batches + UNBOUND tags + "DAYSON alle gele", Unpick all, Picklijsten vrijmaken (unpick + free), Shift+B = M boxes (isolated picklists on a carton box, newest first).
 // @match        https://*.picqer.com/*
 // @run-at       document-idle
@@ -435,12 +435,18 @@
     saveCfg();
     if (k === 'wh') { data = null; render(); check(); }
   }
+  // Shift+B = M boxes panel. A barcode scanner types fast (pb#10078515 = a batch scan): a key right before or
+  // right after the B means it was a scan, so then nothing opens and the key is NOT swallowed (Picqer needs it)
+  let lastKey = 0, pendingB = null;
   document.addEventListener('keydown', (e) => {
-    if (!e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.code !== 'KeyB') return;
+    const now = Date.now(), gap = now - lastKey;
+    lastKey = now;
+    if (pendingB) { clearTimeout(pendingB); pendingB = null; } // another key came quickly: it was a scan
+    if (!e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.code !== 'KeyB' || e.repeat) return;
     const t = e.target;
     if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
-    e.preventDefault();
-    panel();
+    if (gap < 300) return; // a key just before: part of a scan
+    pendingB = setTimeout(() => { pendingB = null; if (Date.now() - lastKey >= 250) panel(); }, 300);
   }, true);
 
   const safe = (n, f) => { try { f(); } catch (e) { console.error('[warehouse tools]', n, e); } };
