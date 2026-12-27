@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.26
+// @version      4.27
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -1385,32 +1385,42 @@
       html.pq-dark #pq-mm{background:var(--th-bg,#0f1117);border-color:rgba(255,255,255,.08);color:#e2e8f0}
       html.pq-dark #pq-mm .mb{background:rgba(255,255,255,.1)} html.pq-dark #pq-mm .mut{color:#94a3b8}
       @media (max-width:700px){#pq-mm .mut{display:none}}`);
-    const known = {}; // batch id -> true/false (is it a MEGAMULTI)
+    // where you are = the slot letter (a..z, aa..az, ba..bz …) read from the page, no call.
+    // batch size: read once per batch and kept on this PC, checked again at most every 5 min
+    const LS_MB = 'pq_mm_batches';
+    const slotNr = (al) => [...String(al).toLowerCase()].reduce((n, c) => n * 26 + (c.charCodeAt(0) - 96), 0);
+    const aliasHere = () => { const el = document.querySelector('.part-of-batch') || document.querySelector('.page-heading'); const m = el && el.textContent.match(/Alias\s+([A-Za-z]{1,3})\b/); return m ? m[1] : null; };
+    async function info(id) {
+      const all = lsGet(LS_MB, {}) || {};
+      const c = all[id];
+      if (c && Date.now() - c.at < 5 * 60000) return c;
+      let b = null;
+      try { b = await batchJson(id, 8000); } catch (_) { return c || null; }
+      if (!b || !Array.isArray(b.picklists)) return c || null;
+      const live = b.picklists.filter((p) => p.status !== 'cancelled');
+      const slots = live.map((p) => slotNr(p.alias || '')).filter((n) => n > 0);
+      const x = { at: Date.now(), mm: /MEGAMULTI/i.test([b.title, b.display_title, b.name, b.description].filter(Boolean).join(' ')), n: live.length, last: slots.length ? Math.max(...slots) : live.length, nr: String(b.picklist_batchid || id) };
+      all[id] = x;
+      const keys = Object.keys(all); if (keys.length > 50) keys.sort((k1, k2) => all[k1].at - all[k2].at).slice(0, keys.length - 50).forEach((k) => delete all[k]);
+      lsSet(LS_MB, all);
+      return x;
+    }
     async function tick() {
       const id = batchId();
       if (!id) { document.getElementById('pq-mm')?.remove(); return; }
-      if (known[id] === false) return;
-      let b = null;
-      try { b = await batchJson(id, 8000); } catch (_) { return; }
-      if (!b || !Array.isArray(b.picklists)) return;
-      if (known[id] == null) known[id] = /MEGAMULTI/i.test([b.title, b.display_title, b.name, b.description].filter(Boolean).join(' '));
-      if (!known[id]) { document.getElementById('pq-mm')?.remove(); return; }
-      const live = b.picklists.filter((p) => p.status !== 'cancelled');
-      const tot = live.reduce((a, p) => a + (+p.total_products || 0), 0), got = live.reduce((a, p) => a + Math.min(+p.total_collected || 0, +p.total_products || 0), 0);
-      const picked = live.filter((p) => p.status === 'closed' || ((+p.total_products || 0) > 0 && (+p.total_collected || 0) >= (+p.total_products || 0))).length;
-      const closed = live.filter((p) => p.status === 'closed').length;
-      const pct = tot ? Math.round((got / tot) * 100) : 0;
-      const me = live.find((p) => location.pathname.startsWith(`/picklists/${p.idpicklist}`));
+      const x = await info(id);
+      if (!x || !x.mm) { document.getElementById('pq-mm')?.remove(); return; }
+      const al = aliasHere(), pos = al ? slotNr(al) : 0, tot = Math.max(x.last || 0, x.n || 0, pos);
+      const pct = tot && pos ? Math.min(100, Math.round((pos / tot) * 100)) : 0;
       let bar = document.getElementById('pq-mm');
       if (!bar) { bar = document.createElement('div'); bar.id = 'pq-mm'; }
       const host = document.querySelector('.layout-content');
       if (host && bar.parentNode !== host) host.prepend(bar); else if (!host && !bar.parentNode) document.body.prepend(bar);
-      bar.title = `MEGAMULTI batch ${b.picklist_batchid || id} · ${picked} of ${live.length} picklists fully picked · ${closed} closed · ${got} of ${tot} items`;
-      bar.innerHTML = `<b class="t">MEGAMULTI</b><span>${int(closed)}/${int(live.length)} closed</span><div class="mb${closed >= live.length ? ' ok' : ''}"><i style="width:${live.length ? Math.round((closed / live.length) * 100) : 0}%"></i></div><span><b>${live.length ? Math.round((closed / live.length) * 100) : 0}%</b></span><span class="mut">${me && me.alias ? `this one: ${escHtml(me.alias)} · ` : ''}${int(picked)} picked · ${int(got)}/${int(tot)} items (${pct}%)</span>`;
+      bar.title = `MEGAMULTI batch ${x.nr} · picklist ${pos || '?'} of ${tot}${al ? ` (slot ${al.toUpperCase()})` : ''}`;
+      bar.innerHTML = `<b class="t">MEGAMULTI</b><span><b>${pos || '?'}</b> / ${int(tot)}</span><div class="mb${pct >= 100 ? ' ok' : ''}"><i style="width:${pct}%"></i></div><span><b>${pct}%</b></span><span class="mut">${al ? `slot ${escHtml(al.toUpperCase())} · ` : ''}${int(Math.max(0, tot - pos))} to go</span>`;
     }
-    setTimeout(tick, 800);
-    setInterval(() => { if (!document.hidden) tick(); }, 20000);
-    document.addEventListener('click', () => setTimeout(tick, 2000), true); // after closing / picking → fresh numbers
+    setTimeout(tick, 600);
+    setInterval(() => { if (!document.hidden) tick(); }, 60000); // only the cache: a real call at most every 5 min
   }
 
   // ---------- BE Pick-up counter (team feature, until 23:00): open picklists with that tag, counts down live ----------
@@ -2111,7 +2121,8 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
-    { v: '4.26', d: '27 Dec 2026', n: ['📊 MEGAMULTI progress bar now also on the picklist page while you pack (closed / total, which letter you are on)', '🔔 Combo changed popup checks the batch the picklist is in now: no popup from old comments of a cancelled MEGAMULTI, and it shows the real change'] },
+    { v: '4.27', d: '27 Dec 2026', n: ['📊 MEGAMULTI bar on the picklist page counts from the slot letter (A–Z, AA–AZ, BA…): batch size read once and kept, checked again every 5 min'] },
+    { v: '4.26', d: '27 Dec 2026', n: ['📊 MEGAMULTI progress bar now also on the picklist page while you pack: which picklist you are on (from the slot letter) of how many', '🔔 Combo changed popup checks the batch the picklist is in now: no popup from old comments of a cancelled MEGAMULTI, and it shows the real change'] },
     { v: '4.25', d: '24 Dec 2026', n: ['📦 Grouped batch: choose the batch size (max picklists per batch). More than that = split into several MEGAMULTIs in the same order, empty = all in 1'] },
     { v: '4.24', d: '13 Dec 2026', n: ['📊 Batch study: bind green under 2 min or 5–9 min, first pick has to be under 1:30, new Longest gap column', '☕ Breaks (12:00–12:30, 15:30–15:45, 17:45–18:00, 21:00–21:30) never count in the study'] },
     { v: '4.23', d: '6 Dec 2026', n: ['🏁 Milestones: 100 / 250 / 500 / 1k… picklists closed and 10 / 25 / 50 / 100… batches picked = coins + a crate (Stats tab)', '🎁 Opening a few crates at once looks right again'] },
