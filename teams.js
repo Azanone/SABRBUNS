@@ -45,7 +45,8 @@ window.PQ_TEAMS = {
         36789, // Denis Tuchiu
         41367, // Boran Cimen
         18091, // Jacob Teffra
-        37110 // Tobias Vaartmans
+        37110, // Tobias Vaartmans
+        41461 // Robin Van Ringelestijn
       ]
     },
     {
