@@ -69,7 +69,8 @@ window.PQ_TEAMS = {
       "name": "TS",
       "allow": ["comboAlert", "replenish", "batchOpt", "zap", "dayson", "unpick", "leaderboard", "bulkSingles", "skins"],
       "users": [
-        34266 // Ruben Groeneweg
+        34266, // Ruben Groeneweg
+        36791 // Luke De Rover
       ]
     }
   ],
