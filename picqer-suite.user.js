@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.31
+// @version      4.32
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -2269,6 +2269,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.32', d: '29 Dec 2026', n: ['🎯 Packing colors: 63+ blue · 55+ dark green · 40+ green · 32+ orange · less red'] },
     { v: '4.31', d: '29 Dec 2026', n: ['🎯 Packing colors: 75+ blue · 60+ dark green · 45+ green · 32+ orange · less red'] },
     { v: '4.30', d: '29 Dec 2026', n: ['📊 Every batch page: bar at the top with who, stops, % picked, elapsed / target and the pace it is on', '🧾 The 🧾 on a batch page is now a Details button: who made / had it, progress, all times from the batch study, picklists and the stops still to do'] },
     { v: '4.29', d: '29 Dec 2026', n: ['🏷️ Auto batch: Take over button when it runs on another PC (it stays on yours, others only take it back after 5 min silence)', '⏱️ Auto batch: elapsed / target time next to each batch (target from the batch study)'] },
@@ -6819,7 +6820,7 @@
   //  LEADERBOARD + KING OF THE HILL + 🪙 PANEL (inventory · stats · shop) + SKINS + DROP CRATES
   //  points: multi 2 · single 1,334 · lines with has_parts don't count (their parts do)
   //  colors = points in the last 15 min (nothing extrapolated):
-  //    75+ blue · 60+ dark green · 45+ green · 32+ orange · less red
+  //    63+ blue · 55+ dark green · 40+ green · 32+ orange · less red
   //  king of the hill = #1 with 21+ points: +20 coins every minute on top. Packing points are coins too.
   //  Warehouses (3.86): every warehouse in WAREHOUSES (worker) gets its own board + king; the lists have a switch,
   //  the rank card shows the warehouse you work in. Announcements (3.86): Shift+9 → 📢, see ANNOUNCEMENTS below.
@@ -7559,7 +7560,7 @@
 
     // colors: only what they really did in the last 15 min
     const per15 = (pts) => pts * 900000 / WIN;
-    const tierOf = (p) => (p >= 75 ? 'blue' : p >= 60 ? 'dgreen' : p >= 45 ? 'green' : p >= 32 ? 'orange' : 'red');
+    const tierOf = (p) => (p >= 63 ? 'blue' : p >= 55 ? 'dgreen' : p >= 40 ? 'green' : p >= 32 ? 'orange' : 'red');
     // pickers: live from the open batches (what is collected), checked every minute by the middle stop
     //  colors = pick points in the last 15 min · only people who collected something in the last hour count as picking
     const pickTier = (m) => (m >= 75 ? 'blue' : m >= 60 ? 'turq' : m >= 45 ? 'dgreen' : m >= 30 ? 'green' : m >= 18 ? 'orange' : 'red');
@@ -9576,7 +9577,7 @@
         ${list.length ? list.map((r) => `<div class="lb-row t-${r.tier}${r.id === ME_ID ? ' me' : ''}"><span class="r">${r.king ? '👑' : '#' + r.rank}</span>
           <span class="nm">${nm(r)}${r.badges ? `<i class="lb-bd">${escHtml(r.badges)}</i>` : ''}<small>${r.n} closed · ${r.multis} multi · ${r.singles} single${r.king && r.kingMin != null ? ` · king ${r.kingMin} min` : ''}</small></span>
           <span class="v">${fmt(r.points)}<small>pts</small></span></div>`).join('') : `<div class="lb-empty">Nobody closed a picklist in the last ${mins} min</div>`}
-        <div class="lb-legend"><span class="t-blue"><i></i>75+</span><span class="t-dgreen"><i></i>60+</span><span class="t-green"><i></i>45+</span><span class="t-orange"><i></i>32+</span><span class="t-red"><i></i>less</span><span>👑 king = #1 with 21+ · +20 coins a minute</span></div>`;
+        <div class="lb-legend"><span class="t-blue"><i></i>63+</span><span class="t-dgreen"><i></i>55+</span><span class="t-green"><i></i>40+</span><span class="t-orange"><i></i>32+</span><span class="t-red"><i></i>less</span><span>👑 king = #1 with 21+ · +20 coins a minute</span></div>`;
     }
     function pickHtml() {
       const all = picksIn((picks && picks.list) || [], viewWh());
