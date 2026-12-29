@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.30
+// @version      4.31
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -737,7 +737,7 @@
     autoNext: 'In a batch: the shipment is made → the next picklist that still needs packing opens by itself.',
     pickAllKey: 'A on a picklist = Picqer\'s own Pick alles button. No such button for you there: every line gets ticked one by one (only teams with true pick all).',
     pickStats: 'Ctrl+Alt+P: who is picking right now (last 15 min, idle time), who packs, and charts per hour for any day. Bunsenstraat / Barnsteen at the top: switch warehouse. The idle alert is for the pickers of your own warehouse.',
-    leaderboard: 'Packing points (multi 2, single 1,334) of the last 15 min. Every warehouse (Bunsenstraat, Barnsteen) has its own board and king. Your rank bottom right (the warehouse you work in), Ctrl+Alt+L for everyone: switch warehouse at the top. Points are coins for the shop, crates and the pass (🪙 at the top), the same everywhere.',
+    leaderboard: 'Packing points of the last 15 min: by how many products a picklist has to scan (1 product 1,334, each extra +0,4, max 12; Clearly x1,25). Every warehouse (Bunsenstraat, Barnsteen) has its own board and king. Your rank bottom right (the warehouse you work in), Ctrl+Alt+L for everyone: switch warehouse at the top. Points are coins for the shop, crates and the pass (🪙 at the top), the same everywhere.',
     cardColor: 'A colored bar per product code on picklists, so look-alike products are easy to tell apart.',
     shiftTools: 'For shift leaders. Ctrl+Alt+S = Batch study (the next N batches timed: bind, first pick, pick time per stop / item, a realistic target and how everyone does). AANVULADVIES pill next to BE Pick-up / EIGENAAR (how many replenish advices there are, click = that page, every 60 sec). On a batch named MEGAMULTI: a progress bar at the top (picklists picked, items, %). And a message when a batch somebody is picking still has unbound picklists (no letter or no container) while there are picks on it.',
     upsellHide: 'On for everyone. Under product names some webshops add lines like "_upsell_type: bundle", "__kaching_bundles: …", "_bundle_id: …" or "_instant-ref: …". Those lines are hidden, the product name and location stay.',
@@ -2274,6 +2274,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.31', d: '29 Dec 2026', n: ['🏆 Packing points by how many products a picklist has to scan: 1 product = 1,334, every extra one +0,4 (max 12). Clearly picklists count x1,25'] },
     { v: '4.30', d: '29 Dec 2026', n: ['📊 Every batch page: bar at the top with who, stops, % picked, elapsed / target and the pace it is on', '🧾 The 🧾 on a batch page is now a Details button: who made / had it, progress, all times from the batch study, picklists and the stops still to do'] },
     { v: '4.29', d: '29 Dec 2026', n: ['🏷️ Auto batch: Take over button when it runs on another PC (it stays on yours, others only take it back after 5 min silence)', '⏱️ Auto batch: elapsed / target time next to each batch (target from the batch study)'] },
     { v: '4.28', d: '28 Dec 2026', n: ['📉 Manco button on the picklist page (shift leaders): per line that is not fully picked, takes the missing amount off that location with reason manco. Asks first, only once per line'] },
@@ -6821,7 +6822,7 @@
 
   // =====================================================================
   //  LEADERBOARD + KING OF THE HILL + 🪙 PANEL (inventory · stats · shop) + SKINS + DROP CRATES
-  //  points: multi 2 · single 1,334 · lines with has_parts don't count (their parts do)
+  //  points: by products to scan (1 = 1,334, +0,4 each extra, max 12; Clearly x1,25 on the worker) · lines with has_parts don't count (their parts do)
   //  colors = points in the last 15 min (nothing extrapolated):
   //    46+ blue · 38+ turquoise · 30+ dark green · 21+ green · 14+ orange · less red
   //  king of the hill = #1 with 21+ points: +20 coins every minute on top. Packing points are coins too.
@@ -7504,12 +7505,14 @@
       const by = new Map();
       for (const p of rows) {
         if (p.closed_by_iduser == null) continue;
-        const codes = new Set((p.products || []).filter((x) => !x.has_parts).map((x) => x.productcode));
+        const prods = (p.products || []).filter((x) => !x.has_parts);
+        const codes = new Set(prods.map((x) => x.productcode));
         if (!codes.size) continue;
+        const units = prods.reduce((a, x) => a + Math.max(1, +x.amount || 1), 0);
         const r = by.get(String(p.closed_by_iduser)) || { id: String(p.closed_by_iduser), picklists: 0, multis: 0, singles: 0, points: 0 };
         r.picklists++;
         if (codes.size >= 2) r.multis++; else r.singles++;
-        r.points = Math.round((r.multis * 2 + r.singles * 1.334) * 1000) / 1000;
+        r.points = Math.round((r.points + Math.min(12, 1.334 + 0.4 * (units - 1))) * 1000) / 1000; // same norm as the worker (without the shop bonus)
         by.set(r.id, r);
       }
       return [...by.values()];
@@ -9576,7 +9579,7 @@
       const vw = whById(viewWh()), list = ranked(vw.id);
       const mins = Math.round(WIN / 60000);
       const at = data && data.at ? new Date(data.at).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '–';
-      return `<div class="lb-meta">last ${mins} min · multi 2 · single 1,334${vw.name ? ' · ' + escHtml(vw.name) : ''} · ${at}${data && data.err ? ' · ⚠ ' + escHtml(data.err) : ''}</div>
+      return `<div class="lb-meta">last ${mins} min · points by products to scan · Clearly x1,25${vw.name ? ' · ' + escHtml(vw.name) : ''} · ${at}${data && data.err ? ' · ⚠ ' + escHtml(data.err) : ''}</div>
         ${list.length ? list.map((r) => `<div class="lb-row t-${r.tier}${r.id === ME_ID ? ' me' : ''}"><span class="r">${r.king ? '👑' : '#' + r.rank}</span>
           <span class="nm">${nm(r)}${r.badges ? `<i class="lb-bd">${escHtml(r.badges)}</i>` : ''}<small>${r.n} closed · ${r.multis} multi · ${r.singles} single${r.king && r.kingMin != null ? ` · king ${r.kingMin} min` : ''}</small></span>
           <span class="v">${fmt(r.points)}<small>pts</small></span></div>`).join('') : `<div class="lb-empty">Nobody closed a picklist in the last ${mins} min</div>`}
