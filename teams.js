@@ -47,7 +47,8 @@ window.PQ_TEAMS = {
         18091, // Jacob Teffra
         37110, // Tobias Vaartmans
         41461, // Robin Van Ringelestijn
-        34941 // Mahmoud Mardaghani
+        34941, // Mahmoud Mardaghani
+        39278 // Altan Özturk
       ]
     },
     {
