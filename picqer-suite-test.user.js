@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.32
+// @version      4.33
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -15,6 +15,7 @@
 (() => {
   'use strict';
   // TEST build: a small red TEST tag bottom left, so nobody mistakes this PC for a normal one
+  var PQ_TEST_BUILD = true; // (this block is left out of the normal script)
   try {
     const tag = () => { if (!document.body || document.getElementById('pq-test-tag')) return !!document.body; const d = document.createElement('div'); d.id = 'pq-test-tag'; d.textContent = 'SUITE TEST'; d.title = 'Picqer Suite TEST version'; d.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:2147483646;background:#dc2626;color:#fff;font:800 11px system-ui,sans-serif;letter-spacing:.05em;padding:3px 8px;border-radius:6px;pointer-events:none;opacity:.9'; document.body.appendChild(d); return true; };
     if (!tag()) document.addEventListener('DOMContentLoaded', tag);
@@ -240,6 +241,8 @@
   const OWNER_ID = '32247'; // Ahmad Saber
   let openToolSettings = null; // ⚙ in a tool -> small settings card (set by settingsPanel)
   const isOwner = () => String(ME.id || '') === OWNER_ID;
+  // which file this script updates from: the TEST script follows picqer-suite-test.user.js, the normal one picqer-suite.user.js
+  const SCRIPT_FILE = (() => { try { return typeof PQ_TEST_BUILD !== 'undefined' || (typeof GM_info !== 'undefined' && /\bTEST\b/.test(GM_info.script.name)) ? 'picqer-suite-test.user.js' : 'picqer-suite.user.js'; } catch (_) { return 'picqer-suite.user.js'; } })();
   let TEAM = null;
   const allowOf = (t) => (t ? t.allow : LEFTOVERS.allow);
   const can = (f) => { const a = allowOf(TEAM); return a === '*' || (Array.isArray(a) && a.includes(f)); };
@@ -2274,6 +2277,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.33', d: '29 Dec 2026', n: ['🔁 Shift+R and the update icon follow the script you have (the TEST one checks the test file)'] },
     { v: '4.32', d: '29 Dec 2026', n: ['👆 Leaderboard (Ahmad): click a name → every picklist they closed in the last 15 min, gap to the one before, target, points + details with the breakdown', '🏆 Packing points by how many products a picklist has to scan: 1 product = 1,334, every extra one +0,4 (max 12). Clearly picklists count x1,25'] },
     { v: '4.30', d: '29 Dec 2026', n: ['📊 Every batch page: bar at the top with who, stops, % picked, elapsed / target and the pace it is on', '🧾 The 🧾 on a batch page is now a Details button: who made / had it, progress, all times from the batch study, picklists and the stops still to do'] },
     { v: '4.29', d: '29 Dec 2026', n: ['🏷️ Auto batch: Take over button when it runs on another PC (it stays on yours, others only take it back after 5 min silence)', '⏱️ Auto batch: elapsed / target time next to each batch (target from the batch study)'] },
@@ -7406,7 +7410,7 @@
     let latest = c && Date.now() - c.at < 30 * 60000 ? c.v : null;
     if (!latest) {
       try {
-        const head = await (await fetch(`${RAW}picqer-suite.user.js?t=${Math.floor(Date.now() / 600000)}`, { credentials: 'omit', headers: { Range: 'bytes=0-600' } })).text();
+        const head = await (await fetch(`${RAW}${SCRIPT_FILE}?t=${Math.floor(Date.now() / 600000)}`, { credentials: 'omit', headers: { Range: 'bytes=0-600' } })).text();
         latest = (head.match(/@version\s+([\d.]+)/) || [])[1];
         if (latest) lsSet('pqsuite_update_v1', { at: Date.now(), v: latest });
       } catch (_) { return; }
@@ -11060,11 +11064,11 @@
     ['pqsuite_dark_css_v1', 'pqsuite_update_v1', 'pqsuite_warehouses_v1', 'pqsuite_lb_users_v1', 'pqsuite_batchscan_v1', 'pqsuite_lb_v3']
       .forEach((k) => { try { localStorage.removeItem(k); } catch (_) {} });
     let latest = null;
-    try { latest = ((await (await fetch(`${RAW}picqer-suite.user.js?t=${t}`, { cache: 'no-store', credentials: 'omit', headers: { Range: 'bytes=0-600' } })).text()).match(/@version\s+([\d.]+)/) || [])[1]; } catch (_) {}
+    try { latest = ((await (await fetch(`${RAW}${SCRIPT_FILE}?t=${t}`, { cache: 'no-store', credentials: 'omit', headers: { Range: 'bytes=0-600' } })).text()).match(/@version\s+([\d.]+)/) || [])[1]; } catch (_) {}
     if (latest && newer(latest, SUITE_VERSION)) {
       say(`${notes.join(' · ')} · script ${latest} is out (you have ${SUITE_VERSION}): install it in the new tab, then come back here and reload`);
-      const w = window.open(`${RAW}picqer-suite.user.js?t=${t}`, '_blank');
-      if (!w) { box.innerHTML = ''; const a = document.createElement('a'); a.href = `${RAW}picqer-suite.user.js?t=${t}`; a.target = '_blank'; a.style.color = '#a5b4fc'; a.textContent = `Click here to install script ${latest}`; box.append(`${notes.join(' · ')} · `, a, ', then reload'); }
+      const w = window.open(`${RAW}${SCRIPT_FILE}?t=${t}`, '_blank');
+      if (!w) { box.innerHTML = ''; const a = document.createElement('a'); a.href = `${RAW}${SCRIPT_FILE}?t=${t}`; a.target = '_blank'; a.style.color = '#a5b4fc'; a.textContent = `Click here to install script ${latest}`; box.append(`${notes.join(' · ')} · `, a, ', then reload'); }
       hardBusy = false;
       return;
     }
