@@ -8,6 +8,10 @@
 //  · items from crates: boost, shield, freeze, skin off, double points event
 
 export const MULTI = 2, SINGLE = 1.334;
+// points per picklist = by how many products have to be scanned (the norm): 1 product = 1.334, every extra one +0.4, max 12.
+// Some shops count heavier (Clearly x1.25): the worker puts that on the picklist as shopX.
+export const PTS_FIRST = 1.334, PTS_EXTRA = 0.4, PTS_MAX = 12;
+export const SHOP_X = { clearly: 1.25 }; // fulfilment customer name (lower case) → multiplier
 export const KING_MIN_POINTS = 21;   // green or better in the last 15 min
 export const KING_PER_MIN = 20;
 // not people (machines / packing robots): never on a board, never coins, gone from the game · always, also when PROXIES is set
@@ -213,11 +217,15 @@ export const CRATE = {
   ],
 };
 const r3 = (x) => Math.round(x * 1000) / 1000;
+const amsLocal = (t) => new Date(t).toLocaleString('sv-SE', { timeZone: 'Europe/Amsterdam' }).replace('T', ' '); // 2026-12-29 19:40:12, like Picqer's closed_at
 
 export function pointsOf(p) {
-  const codes = new Set((p.products || []).filter((x) => !x.has_parts).map((x) => x.productcode));
+  const prods = (p.products || []).filter((x) => !x.has_parts); // a set counts by its parts
+  const codes = new Set(prods.map((x) => x.productcode));
   if (!codes.size) return null;
-  return codes.size >= 2 ? { multi: 1, single: 0, pts: MULTI } : { multi: 0, single: 1, pts: SINGLE };
+  const units = prods.reduce((a, x) => a + Math.max(1, +x.amount || 1), 0); // products to scan
+  const pts = r3(Math.min(PTS_MAX, PTS_FIRST + PTS_EXTRA * (units - 1)) * (+p.shopX > 0 ? +p.shopX : 1));
+  return codes.size >= 2 ? { multi: 1, single: 0, pts, units, codes: codes.size } : { multi: 0, single: 1, pts, units, codes: codes.size };
 }
 export function newState() { return { v: 1, seen: {}, days: {}, acct: {}, king: null, board: null }; }
 const ensure = (st) => {
@@ -361,6 +369,7 @@ export function tick(st, rows, { now, min = 15, today, proxies = [], wh = '', wh
     st.precent = (st.precent || []).filter((x) => x.id !== id);
   }
   const byW = new Map(); // warehouse → (person → row)
+  const plist = {}; // "wh|person" → picklists of the last 15 min, for the click-through on the board
   // the chart: every closed picklist per warehouse per hour (like Picqer's dashboard), kept for months
   for (const p of rows) {
     const d = String(p.closed_at || today).slice(0, 10), h = +String(p.closed_at || '').slice(11, 13) || 0;
@@ -379,8 +388,9 @@ export function tick(st, rows, { now, min = 15, today, proxies = [], wh = '', wh
     if (!byW.has(w)) byW.set(w, new Map());
     const by = byW.get(w);
     const b = by.get(id) || { id, picklists: 0, multis: 0, singles: 0, points: 0 };
-    b.picklists++; b.multis += pt.multi; b.singles += pt.single; b.points = r3(b.points + pt.pts);
+    b.picklists++; b.multis += pt.multi; b.singles += pt.single; b.points = r3(b.points + pt.pts); b.units = (b.units || 0) + pt.units;
     by.set(id, b);
+    (plist[`${w}|${id}`] = plist[`${w}|${id}`] || []).push([String(p.idpicklist), String(p.nr || ''), String(p.closed_at || ''), pt.units, pt.codes, +p.shopX > 0 ? +p.shopX : 1, pt.pts, 'pl']);
     // today + coins: each picklist once
     const d = String(p.closed_at || today).slice(0, 10);
     st.seen[d] = st.seen[d] || {};
@@ -410,7 +420,22 @@ export function tick(st, rows, { now, min = 15, today, proxies = [], wh = '', wh
     const by = byW.get(w), b = by.get(x.id) || { id: x.id, picklists: 0, multis: 0, singles: 0, points: 0 };
     b.points = r3(b.points + x.pts); b.errs = (b.errs || 0) + 1;
     by.set(x.id, b);
+    (plist[`${w}|${x.id}`] = plist[`${w}|${x.id}`] || []).push([String(x.pl || ''), String(x.nr || ''), x.atStr || '', null, null, 1, x.pts, 'err']);
   }
+  // keep the lists (sorted by time, max 80 each) + seconds per point per warehouse (median gap ÷ points = the norm for a target)
+  const spp = {};
+  for (const [k, L] of Object.entries(plist)) { L.sort((a, b) => (a[2] < b[2] ? -1 : 1)); if (L.length > 80) plist[k] = L.slice(-80); }
+  for (const w of new Set(Object.keys(plist).map((k) => k.split('|')[0]))) {
+    const r = [];
+    for (const [k, L] of Object.entries(plist)) {
+      if (!k.startsWith(`${w}|`)) continue;
+      const pl = L.filter((x) => x[7] === 'pl');
+      for (let i = 1; i < pl.length; i++) { const g = (Date.parse(pl[i][2].replace(' ', 'T')) - Date.parse(pl[i - 1][2].replace(' ', 'T'))) / 1000; if (g > 0 && g < 600 && pl[i][6] > 0) r.push(g / pl[i][6]); }
+    }
+    r.sort((a, b) => a - b);
+    if (r.length >= 5) spp[w] = r3(r[Math.floor(r.length / 2)]);
+  }
+  st.plist = { at: now, by: plist, spp };
   teamqTick(st, today, now, rnd);
   // a board + king of the hill per warehouse (every warehouse we count, also when nobody closed one there)
   const need = KING_MIN_POINTS * min / 15;
@@ -1351,7 +1376,7 @@ export function errPoints(st, id, pl, { now, today, wh = '', proxies = [], rnd =
   if (Object.values(seen).filter((x) => x === id).length >= 40) return { err: 'too many today' };
   seen[pl.idpicklist] = id;
   const half = r3(pt.pts / 2), w = String(wh || st.mainWh || '');
-  st.bonus = (st.bonus || []).concat({ id, at: now, pts: half, wh: w });
+  st.bonus = (st.bonus || []).concat({ id, at: now, pts: half, wh: w, pl: String(pl.idpicklist || ''), nr: String(pl.nr || ''), atStr: amsLocal(now) });
   const t = dayRow(st, today, id);
   if (!t.w) t.w = t.n ? { [String(st.mainWh || '')]: { n: t.n, multis: t.multis, singles: t.singles, points: t.points } } : {};
   t.points = r3(t.points + half);

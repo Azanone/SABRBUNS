@@ -11,7 +11,7 @@
 //   PROXIES      text    user ids that never count, comma separated (optional)
 //   ADMIN_KEY    secret  lets POST /admin/grant {id, coins} with header X-Admin-Key add or take coins (optional)
 import { DurableObject } from 'cloudflare:workers';
-import { SKINS, newState, tick, profile, buy, equip, paint, grant, totals, crate, pickTick, pickBoard, chart, openDrop, useItem, tradeOp, tradesFor, buyPass, adminOp, OWNER, shiftReport, reportWhs, fxOp, dailyLogin, errPoints, friendOp, chatSend, chatRead, pairKey, liveDue, liveTick, liveBoard, unboundList, LIVE_ACTIVE_MIN, annFor, annSeen } from './game.js';
+import { SKINS, newState, tick, profile, buy, equip, paint, grant, totals, crate, pickTick, pickBoard, chart, openDrop, useItem, tradeOp, tradesFor, buyPass, adminOp, OWNER, shiftReport, reportWhs, fxOp, dailyLogin, errPoints, friendOp, chatSend, chatRead, pairKey, liveDue, liveTick, liveBoard, unboundList, LIVE_ACTIVE_MIN, annFor, annSeen, SHOP_X, PTS_FIRST, PTS_EXTRA, PTS_MAX } from './game.js';
 import { newStudy, studyTick, studyView, studyActive } from './study.js';
 
 const ams = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
@@ -53,14 +53,31 @@ async function whAll(env) {
 async function warehouse(env) { return (await whAll(env)).main; }
 // every warehouse with a board · [null] = no filter at all (nothing configured / found)
 async function warehouses(env) { const w = await whAll(env); return w.whs.length ? w.whs : [w.main || null]; }
+// fulfilment customers that count heavier (SHOP_X in game.js, by name): id → multiplier, read at most every 6 h
+let shopXc = { at: 0, map: {} };
+async function shopX(env) {
+  if (Date.now() - shopXc.at < 6 * 3600000) return shopXc.map;
+  const map = {};
+  try {
+    for (let off = 0; off < 2000; off += 100) {
+      const page = (await picqer(env, `/fulfilment/customers?offset=${off}`)) || [];
+      for (const c of page) { const x = SHOP_X[String(c.name || '').trim().toLowerCase()]; if (x) map[String(c.idfulfilment_customer)] = x; }
+      if (page.length < 100) break;
+    }
+    shopXc = { at: Date.now(), map };
+  } catch (_) { shopXc.at = Date.now() - 5.5 * 3600000; } // try again in 30 min
+  return shopXc.map;
+}
+const plProducts = (p) => (p.products || []).map((x) => ({ productcode: x.productcode, has_parts: !!x.has_parts, amount: +x.amount || 1 }));
 async function closedRows(env, min, from = null) {
+  const sx = await shopX(env);
   const since = from || amsNow(Date.now() - min * 60000);
   const ws = await warehouses(env), rows = [];
   for (const w of ws) {
     for (let off = 0; off < 5000; off += 100) {
       const page = await picqer(env, `/picklists?status=closed&closed_after=${encodeURIComponent(since)}${w ? `&idwarehouse=${w.id}` : ''}&offset=${off}`);
       // only what the game needs
-      rows.push(...page.map((p) => ({ idpicklist: p.idpicklist, closed_by_iduser: p.closed_by_iduser, closed_at: p.closed_at, wh: w ? w.id : String(p.idwarehouse || ''), products: (p.products || []).map((x) => ({ productcode: x.productcode, has_parts: !!x.has_parts })) })));
+      rows.push(...page.map((p) => ({ idpicklist: p.idpicklist, nr: p.picklistid || '', closed_by_iduser: p.closed_by_iduser, closed_at: p.closed_at, wh: w ? w.id : String(p.idwarehouse || ''), shopX: sx[String(p.idfulfilment_customer)] || 1, products: plProducts(p) })));
       if (page.length < 100) break;
     }
   }
@@ -172,6 +189,14 @@ export class Game extends DurableObject {
     return { ...r, rows: [...map.values()] };
   }
   async board() { return (await this.load()).board; }
+  // what someone packed in the last 15 min, picklist by picklist (click on a name in the leaderboard)
+  async packed(id, wh) {
+    const st = await this.load(), P = st.plist || { at: 0, by: {} };
+    const key = Object.keys(P.by).find((k) => k === `${wh}|${id}`) || Object.keys(P.by).find((k) => k.endsWith(`|${id}`));
+    const rows = (key && P.by[key]) || [];
+    return { at: P.at, id: String(id), wh: key ? key.split('|')[0] : String(wh), secPerPt: P.spp ? P.spp[key ? key.split('|')[0] : wh] || null : null,
+      norm: { first: PTS_FIRST, extra: PTS_EXTRA, max: PTS_MAX }, rows: rows.map(([pl, nr, at, units, codes, x, pts, kind]) => ({ pl, nr, at, units, codes, x, pts, kind })) };
+  }
   async boardAll() {
     const st = await this.load(), b = st.board;
     if (!b) return b;
@@ -737,7 +762,7 @@ export class Game extends DurableObject {
     if (!/Verzendfout/i.test(JSON.stringify(com || ''))) return { err: 'no shipment error on that picklist' };
     const st = await this.load();
     const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
-    const res = errPoints(st, id, { idpicklist: pl.idpicklist, products: (pl.products || []).map((x) => ({ productcode: x.productcode, has_parts: !!x.has_parts })) }, { now: Date.now(), today: amsNow().slice(0, 10), wh: w ? w.id : '', proxies: proxiesOf(env), rnd });
+    const res = errPoints(st, id, { idpicklist: pl.idpicklist, nr: pl.picklistid || '', shopX: (await shopX(this.env))[String(pl.idfulfilment_customer)] || 1, products: plProducts(pl) }, { now: Date.now(), today: amsNow().slice(0, 10), wh: w ? w.id : '', proxies: proxiesOf(env), rnd });
     if (res.ok) await this.save(st, 'shipment error', String(plId));
     return res;
   }
@@ -880,6 +905,7 @@ export default {
       if (url.pathname === '/study') return json(await game(env).study());
       if (url.pathname === '/blog') return json(await game(env).btView());
       if (url.pathname === '/lastpick') return json(await game(env).lastPick());
+      if (url.pathname === '/packed') return json(await game(env).packed(url.searchParams.get('id') || '', url.searchParams.get('wh') || ''));
       if (url.pathname === '/auto') {
         if (req.method !== 'POST') return json(await game(env).autoGet());
         const b = await req.json().catch(() => ({}));
