@@ -197,7 +197,7 @@ function rowOf(r) {
   return {
     id: r.id, nr: r.nr, wh: r.wh, who: r.who, type: r.type, n: r.n, items, stops, skus, aisles,
     state: r.end ? 'done' : r.gone ? (r.back ? 'given back' : r.del ? 'removed' : 'gone') : r.first ? 'picking' : r.bound ? 'bound' : 'waiting', late: !!(r.late || r.blind), who2: r.who2 || null,
-    seen: r.seen, preBound: !!r.preBound,
+    seen: r.seen, first: r.first, preBound: !!r.preBound,
     bind: r.late || r.blind ? null : r.bound != null && !r.preBound ? net(start, Math.max(start, r.bound)) : r.preBound ? 0 : null,
     setup: r.late || r.blind || !r.first ? null : net(start, Math.max(start, r.first)), // made → first pick (cart ready: boxes in, full ones out)
     toFirst: r.first && r.bound ? net(r.bound, Math.max(r.bound, r.first)) : null,

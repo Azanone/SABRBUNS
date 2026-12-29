@@ -480,9 +480,16 @@ export class Game extends DurableObject {
       else if (s.paused[u]) { delete s.paused[u]; lg(`resume ${b.uname || u} · ${nm}`); }
     } else if (b.op === 'off') {
       if (s.on) { s.on = false; s.offAt = now; s.offBy = by; s.offName = nm; lg(`off · ${nm}`); }
+    } else if (b.op === 'claim') { // "Take over": this PC runs it from now on, and keeps it (others only take it after 5 min silence)
+      if (!s.on) return { ok: false, err: 'auto is off', state: { ...s, now } };
+      if (!pc) return { ok: false, err: 'pc?' };
+      if (!s.runner || s.runner.pc !== pc) lg(`taken over by ${nm} (button)`);
+      s.runner = { pc, name: nm, ts: now };
+      s.pin = pc;
     } else if (b.op === 'beat') {
       if (!s.on || (b.at && +b.at !== s.at)) return { ok: false, state: { ...s, now } };
-      if (s.runner && s.runner.pc !== pc && now - s.runner.ts < 90000) return { ok: false, state: { ...s, now } }; // another PC runs it
+      const hold = s.pin && s.runner && s.pin === s.runner.pc ? 300000 : 90000; // a PC that took it over keeps it longer
+      if (s.runner && s.runner.pc !== pc && now - s.runner.ts < hold) return { ok: false, state: { ...s, now } }; // another PC runs it
       if (s.runner && s.runner.pc !== pc) lg(`taken over by ${nm}'s PC`);
       s.runner = { pc, name: nm, ts: now };
       if (b.people && typeof b.people === 'object') s.people = b.people;
