@@ -7,7 +7,7 @@
 //          someone in 2 teams -> the first team counts
 //  allow : "*" = everything, or a list of:
 //          settings comboBatcher comboAlert replenish shipErr addrFix
-//          banner batchOpt zap dayson unpick pickStats leaderboard
+//          banner batchOpt zap dayson unpick manco pickStats leaderboard
 //          autoNext cardColor colors pickAll truePickAll bulkSingles
 //          skins chat beCounter shiftTools
 //  leftovers: everyone who is in no team
@@ -34,21 +34,11 @@ window.PQ_TEAMS = {
       "allow": ["settings", "comboAlert", "replenish", "addrFix", "zap", "unpick", "leaderboard", "autoNext", "truePickAll", "bulkSingles", "skins"],
       "users": [
         32602, // Emir Seme
-        28469, // Dani Scheers
         34369, // Efe Yildrim
-        42037, // Dardan Ujkani
-        38669, // Ilayda Kafa
         33116, // Mohamad Alamirat
-        33562, // Abdullah Salem
-        33243, // Pawel Struzynski
-        39033, // Rezzan Mert
         36789, // Denis Tuchiu
-        41367, // Boran Cimen
         18091, // Jacob Teffra
-        37110, // Tobias Vaartmans
-        41461, // Robin Van Ringelestijn
-        34941, // Mahmoud Mardaghani
-        39278 // Altan Özturk
+        37110 // Tobias Vaartmans
       ]
     },
     {
