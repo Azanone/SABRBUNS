@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.27
+// @version      4.28
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -195,6 +195,7 @@
     zap: 'ZAP',
     dayson: 'DAYSON',
     unpick: 'Unpick all',
+    manco: 'Manco button (books missing stock off the location)',
     pickStats: 'Picker dashboard (Ctrl+Alt+P)',
     leaderboard: 'Leaderboard: your rank in closed picklists (last 15 min)',
     autoNext: 'Auto print + auto next (A)',
@@ -321,6 +322,7 @@
       { k: 'includeMissing', label: 'Missing lines in chat', type: 'bool', def: false },
     ]},
     { id: 'unpick', title: 'Unpick all', hint: 'button next to Pick alles', fields: [] },
+    { id: 'manco', title: 'Manco button', hint: 'picklist page · per line that is not fully picked', fields: [] },
     { id: 'autoNext', always: true, switchKey: 'next', title: 'Auto next', hint: 'after a shipment: the next picklist of the batch opens by itself',
       note: 'Works in a batch: as soon as the shipment is made you go to the next picklist that still needs packing.', fields: [
       { k: 'next', label: 'Go to the next picklist after a shipment', type: 'bool', def: false }, // 3.91: off unless you turn it on (new key: everyone starts off once)
@@ -717,6 +719,7 @@
   const HELP = {
     comboBatcher: 'Makes batches out of open picklists.\nPer combo: picklists with exactly the same products → 1 batch.\nGrouped: several combos in 1 batch (MEGAMULTI), in the order you choose.\nOptimized: the fewest different products per batch, named BELGIE / MIX / NON BELGIE.\nAuto batch: someone finishes a batch → they get the next one by themselves.',
     comboAlert: 'A picklist got a [COMBO CHANGED] comment (the products change from the one before in a grouped batch) → you get a popup so you don\'t miss it.',
+    manco: 'On a picklist, every line that is not fully picked gets a Manco button: it takes the missing amount off the stock of that location (reason manco). Asks first, and a line can only be booked once.',
     replenish: 'Picqer has new aanvuladvies (stock to refill) → a small message on screen.',
     shipErr: 'A shipment fails (address, carrier…) → the picklist is handled for you: the error in the comments, urgent, out of the batch, an internal label, given to the right person.',
     addrFix: 'SendCloud refuses addresses or cities that are too long → this shortens them so the label can be made.',
@@ -2121,6 +2124,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.28', d: '28 Dec 2026', n: ['📉 Manco button on the picklist page (shift leaders): per line that is not fully picked, takes the missing amount off that location with reason manco. Asks first, only once per line'] },
     { v: '4.27', d: '27 Dec 2026', n: ['📊 MEGAMULTI bar on the picklist page counts from the slot letter (A–Z, AA–AZ, BA…): batch size read once and kept, checked again every 5 min'] },
     { v: '4.26', d: '27 Dec 2026', n: ['📊 MEGAMULTI progress bar now also on the picklist page while you pack: which picklist you are on (from the slot letter) of how many', '🔔 Combo changed popup checks the batch the picklist is in now: no popup from old comments of a cancelled MEGAMULTI, and it shows the real change'] },
     { v: '4.25', d: '24 Dec 2026', n: ['📦 Grouped batch: choose the batch size (max picklists per batch). More than that = split into several MEGAMULTIs in the same order, empty = all in 1'] },
@@ -2886,6 +2890,74 @@
     setTimeout(hint, 1000);
     ZL.loadUsers();
     if (!drawButton()) { let n = 0; const iv = setInterval(() => { if (drawButton() || ++n > 30) clearInterval(iv); }, 500); }
+  }
+
+  /* =========================================================================
+   *  MANCO (picklist page): per line that is not fully picked, book the missing amount off its location
+   *  POST /api/v1/products/{id}/stock/{warehouse}  {type:'manual', change:-N, reason:'manco', idlocation}
+   * ========================================================================= */
+  function manco() {
+    const plId = picklistPageId();
+    if (!plId) return;
+    const LS_MC = 'pq_manco_done'; // picklist|line -> booked, so a reload can not book it twice
+    addStyle('pq-manco-style', `
+      .pq-manco{margin-left:8px;padding:1px 8px;border:1px solid #fca5a5;border-radius:6px;background:#fff;color:#b91c1c;font:600 12px system-ui,sans-serif;line-height:20px;cursor:pointer;vertical-align:middle}
+      .pq-manco:hover{background:#fef2f2} .pq-manco[disabled]{cursor:default;opacity:1}
+      .pq-manco.ok{border-color:#86efac;color:#166534;background:#f0fdf4}`);
+    let wh = null;
+    const warehouse = async () => {
+      if (wh) return wh;
+      const r = await fetch(`/api/v1/picklists/${plId}`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+      if (!r.ok) throw new Error(`picklist ${r.status}`);
+      wh = (await r.json()).idwarehouse;
+      if (!wh) throw new Error('no warehouse on the picklist');
+      return wh;
+    };
+    const done = () => lsGet(LS_MC, {}) || {};
+    function draw() {
+      document.querySelectorAll('.picklist-line').forEach((line) => {
+        const pk = line.querySelector('.amount-picked'), tt = line.querySelector('.amount'), loc = line.querySelector('a.location-label');
+        const prod = line.querySelector('a[href*="/products/"]');
+        if (!pk || !tt || !loc || !prod) return;
+        const key = `${plId}|${line.dataset.idpicklistProduct || prod.textContent.trim()}|${(loc.getAttribute('href').match(/locations\/(\d+)/) || [])[1]}`;
+        const missing = (+(tt.dataset.amount ?? tt.textContent) || 0) - (+(pk.dataset.amount ?? pk.textContent) || 0);
+        let b = line.querySelector('.pq-manco');
+        const booked = done()[key];
+        if (!booked && missing <= 0) { b?.remove(); return; }
+        if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'pq-manco'; loc.parentNode.appendChild(b); }
+        if (booked) { b.className = 'pq-manco ok'; b.disabled = true; b.textContent = `−${booked} manco geboekt`; return; }
+        if (b.dataset.busy) return;
+        b.textContent = `Manco −${missing}`;
+        b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); book(line, b, key, missing, prod, loc); };
+      });
+    }
+    async function book(line, b, key, n, prod, loc) {
+      const pid = (prod.getAttribute('href').match(/products\/(\d+)/) || [])[1];
+      const idloc = (loc.getAttribute('href').match(/locations\/(\d+)/) || [])[1];
+      const name = (line.querySelector('.picklist-product-list__item__label')?.parentNode?.parentNode?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      if (!pid || !idloc) return alert('Manco: product or location not found on the page');
+      if (done()[key]) return draw();
+      if (!confirm(`Manco boeken?\n\n−${n} × ${prod.textContent.trim()}\n${name}\nLocatie ${loc.textContent.trim()}\n\nDe voorraad gaat echt ${n} omlaag.`)) return;
+      b.dataset.busy = '1'; b.disabled = true; b.textContent = 'Bezig…';
+      try {
+        const w = await warehouse();
+        const r = await fetch(`/api/v1/products/${pid}/stock/${w}`, { method: 'POST', credentials: 'same-origin',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': csrf(), 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify({ type: 'manual', change: -n, reason: 'manco', idlocation: +idloc }) });
+        if (!r.ok) throw new Error(`Picqer ${r.status} ${(await r.text()).slice(0, 160)}`);
+        const all = done(); all[key] = n;
+        const ks = Object.keys(all); if (ks.length > 300) ks.slice(0, ks.length - 300).forEach((k) => delete all[k]);
+        lsSet(LS_MC, all);
+        console.log('[pq-suite] manco', { picklist: plId, product: pid, location: idloc, change: -n });
+      } catch (e) {
+        alert(`Manco niet geboekt: ${e.message}`);
+        b.disabled = false;
+      }
+      delete b.dataset.busy;
+      draw();
+    }
+    draw();
+    setInterval(() => { if (!document.hidden) draw(); }, 1500); // amounts change when someone picks
   }
 
   /* =========================================================================
@@ -10012,7 +10084,7 @@
    *  SETTINGS PANEL (Shift+8 / *) + TEAMS EDITOR
    * ========================================================================= */
   const MOD_ICON = { comboBatcher: '📦', comboAlert: '🔔', replenish: '🔄', shipErr: '🚚', addrFix: '🏠', banner: '🚩', batchOpt: '🏷️', zap: '⚡', dayson: '📋',
-    zaplog: '🧾', unpick: '↩️', autoNext: '⏭️', autoPrint: '🖨️', pickAllKey: '🅰️', pickStats: '📊', leaderboard: '🏆', cardColor: '🎨', shiftTools: '🧭' };
+    zaplog: '🧾', unpick: '↩️', manco: '📉', autoNext: '⏭️', autoPrint: '🖨️', pickAllKey: '🅰️', pickStats: '📊', leaderboard: '🏆', cardColor: '🎨', shiftTools: '🧭' };
   // these have a ⚙ in their own window: Shift+8 only shows their on/off switch
   const OWN_GEAR = { comboBatcher: 'Ctrl+Shift+B → ⚙', leaderboard: 'Ctrl+Alt+L → ⚙', zap: 'Ctrl+Alt+Z → ⚙', zaplog: 'Ctrl+Alt+Z → ⚙' };
   function settingsPanel() {
@@ -10855,6 +10927,7 @@
     if (use('shipErr')) safe('shipErr', shipErr);
     if (use('addrFix')) safe('addrFix', addrFix);
     if (use('unpick')) safe('unpick', unpickAll);
+    if (use('manco')) safe('manco', manco);
     if (use('comboAlert')) safe('comboAlert', comboAlert);
     if (use('comboAlert')) safe('megaBarPicklist', megaBarPicklist);
     if (on('upsellHide')) safe('upsellHide', upsellHide); // for everyone, no team needed
