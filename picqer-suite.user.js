@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.28
+// @version      4.30
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -1804,18 +1804,161 @@
     }
     let mmOn = null; // null = not known yet, false = not a megamulti
     async function mmTick() {
-      if (!BATCH_ID || C.mmBar === false || mmOn === false) return;
+      if (!BATCH_ID) return;
       let b = null;
       try { b = await batchJson(BATCH_ID, 8000); } catch (_) {} // shared with the picked tags on this page
       if (!b || !Array.isArray(b.picklists)) return;
+      BD.b = b; BD.at = Date.now();
       if (mmOn === null) mmOn = isMM(b);
-      if (!mmOn) { document.getElementById('pq-mm')?.remove(); return; }
-      mmRender(b);
+      if (mmOn && C.mmBar !== false) mmRender(b); else document.getElementById('pq-mm')?.remove();
+      perfRender(b);
+      if (document.getElementById('pq-bd-ov')) bdRender();
     }
-    if (BATCH_ID && C.mmBar !== false) {
+    // ---------- every batch page: picking progress + performance bar, and the full details panel ----------
+    const BD = { b: null, at: 0, st: null, stAt: 0 }; // batch json + its batch study row
+    const mmss = (sec) => { if (sec == null || !isFinite(sec)) return '–'; sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}` : `${m}:${String(sec % 60).padStart(2, '0')}`; };
+    async function bdStudy(force) {
+      if (!URL_ || (!force && Date.now() - BD.stAt < 30000)) return BD.st;
+      BD.stAt = Date.now();
+      try { const j = await (await fetch(`${URL_}/study`, { credentials: 'omit', cache: 'no-store' })).json(); BD.stAll = j; BD.st = ((j && j.rows) || []).find((r) => String(r.id) === String(BATCH_ID)) || null; } catch (_) {}
+      return BD.st;
+    }
+    function bdCalc(b) { // stops (locations), items, picklists from the batch json
+      const locs = {};
+      for (const p of b.products || []) {
+        const k = String(p.stock_location || '').trim() || '(no location)';
+        const L = (locs[k] = locs[k] || { k, need: 0, got: 0, skus: [] });
+        let need = 0, got = 0;
+        for (const x of p.picklists || []) { need += +x.amount || 0; got += Math.min(Math.max(+x.amount_collected || 0, +x.amount_picked || 0), +x.amount || 0); }
+        L.need += need; L.got += got; L.skus.push({ code: p.productcode || '', name: p.name || '', need, got });
+      }
+      const L = Object.values(locs).sort((a, b2) => a.k.localeCompare(b2.k, 'nl', { numeric: true }));
+      const items = L.reduce((a, x) => a + x.got, 0), total = L.reduce((a, x) => a + x.need, 0);
+      const stopsDone = L.filter((x) => x.need > 0 && x.got >= x.need).length;
+      const aisles = new Set(L.map((x) => (x.k.match(/^([^.]+\.[^.]+)/) || [])[1] || x.k));
+      const live = (b.picklists || []).filter((p) => p.status !== 'cancelled');
+      return { L, items, total, stops: L.length, stopsDone, aisles: aisles.size, live, cancelled: (b.picklists || []).length - live.length,
+        closed: live.filter((p) => p.status === 'closed').length, pct: total ? Math.round((items / total) * 100) : 0 };
+    }
+    const whoName = (b) => { const a = b.assigned_to; return a && typeof a === 'object' ? a.full_name || a.name || a.username || '' : ''; };
+    function bdTimes(r, k) { // elapsed (live) / target / projection from the study row
+      if (!r) return null;
+      const nowS = Date.now() / 1000;
+      const el = r.active != null ? r.active : r.first ? nowS - r.first : null;
+      const tg = r.target && r.target.typical, good = r.target && r.target.good;
+      const proj = r.active == null && el != null && k.pct >= 5 ? el / (k.pct / 100) : null;
+      return { el, tg, good, proj, done: r.active != null, started: !!r.first };
+    }
+    function perfStyle() {
+      addStyle('pq-perf-style', `
+        #pq-perf{position:sticky;top:0;z-index:49;display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:5px 24px;background:#fff;border-bottom:1px solid #e2e8f0;font:500 12px system-ui,sans-serif;color:#0f172a;line-height:18px}
+        #pq-mm + #pq-perf{top:23px}
+        #pq-perf b.t{font-weight:800;letter-spacing:.04em;color:#2563eb;white-space:nowrap}
+        #pq-perf .mb{flex:1;height:8px;border-radius:999px;background:#dbeafe;position:relative;overflow:hidden;min-width:120px}
+        #pq-perf .mb i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:#2563eb;transition:width .6s}
+        #pq-perf .mb.ok i{background:#16a34a} #pq-perf .mb.late i{background:#dc2626}
+        #pq-perf span{white-space:nowrap;font-variant-numeric:tabular-nums} #pq-perf .mut{color:#64748b}
+        #pq-perf .ok{color:#15803d;font-weight:700} #pq-perf .bad{color:#b91c1c;font-weight:700}
+        html.pq-dark #pq-perf{background:var(--th-bg,#0f1117);border-color:rgba(255,255,255,.08);color:#e2e8f0} html.pq-dark #pq-perf .mb{background:rgba(255,255,255,.1)} html.pq-dark #pq-perf .mut{color:#94a3b8}`);
+    }
+    function perfRender(b) {
+      perfStyle();
+      const k = bdCalc(b), t = bdTimes(BD.st, k);
+      let bar = document.getElementById('pq-perf');
+      if (!bar) { bar = document.createElement('div'); bar.id = 'pq-perf'; bar.title = 'click = all details of this batch'; bar.style.cursor = 'pointer'; bar.onclick = () => bdOpen(); }
+      const host = document.querySelector('.layout-content');
+      const mm = document.getElementById('pq-mm');
+      if (mm && mm.parentNode) { if (mm.nextSibling !== bar) mm.after(bar); } else if (host && bar.parentNode !== host) host.prepend(bar); else if (!host && !bar.parentNode) document.body.prepend(bar);
+      const late = t && t.tg && t.el != null && !t.done && t.started && t.el > t.tg;
+      let tm = '';
+      if (t && t.el != null) {
+        tm = `<span>⏱ <b>${mmss(t.el)}</b>${t.tg ? ` / 🎯 ${mmss(t.tg)}` : ''}</span>`;
+        if (t.done && t.tg) tm += `<span class="${t.el <= t.tg ? 'ok' : 'bad'}">${Math.round((t.el / t.tg) * 100)}% of target</span>`;
+        else if (t.proj && t.tg) tm += `<span class="${t.proj <= t.tg ? 'ok' : 'bad'}">on pace for ≈ ${mmss(t.proj)}</span>`;
+      } else if (BD.st && !BD.st.first) tm = '<span class="mut">not started yet</span>';
+      else if (!BD.st) tm = '<span class="mut">no times (not in the batch study)</span>';
+      const who = whoName(b);
+      bar.innerHTML = `<b class="t">BATCH</b>${who ? `<span><b>${escHtml(who)}</b></span>` : '<span class="mut">nobody</span>'}` +
+        `<span>${int(k.stopsDone)}/${int(k.stops)} stops</span><div class="mb${k.pct >= 100 ? ' ok' : late ? ' late' : ''}"><i style="width:${k.pct}%"></i></div>` +
+        `<span><b>${k.pct}%</b></span><span class="mut">${int(k.items)}/${int(k.total)} items · ${int(k.live.length)} picklists</span>${tm}<span class="mut">details ›</span>`;
+    }
+    function bdOpen() {
+      if (document.getElementById('pq-bd-ov')) return;
+      const ov = document.createElement('div'); ov.id = 'pq-bd-ov';
+      ov.innerHTML = '<div id="pq-bd"><div class="mut">Loading…</div></div>';
+      ov.addEventListener('click', (e) => { if (e.target === ov || e.target.closest('[data-bdx]')) ov.remove(); });
+      document.body.appendChild(ov);
+      Promise.all([BD.b && Date.now() - BD.at < 15000 ? BD.b : batchJson(BATCH_ID, 8000).then((b) => (BD.b = b)), bdStudy(true), (BD.blogLoad ? BD.blogLoad() : null)]).then(bdRender, bdRender);
+    }
+    function bdRender() {
+      const box = document.getElementById('pq-bd');
+      const b = BD.b;
+      if (!box) return;
+      if (!b) { box.innerHTML = '<div class="bad">Could not load the batch</div><button class="cb-btn" data-bdx>Close</button>'; return; }
+      addStyle('pq-bd-style', `
+        #pq-bd-ov{position:fixed;inset:0;z-index:100003;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow:auto;font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
+        #pq-bd{background:#fff;color:#0f172a;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.3);width:1000px;max-width:100%;padding:16px 20px}
+        html.pq-dark #pq-bd{background:#161a24;color:#e2e8f0}
+        #pq-bd h2{margin:0;font-size:18px} #pq-bd h3{margin:16px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:#64748b}
+        #pq-bd .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+        #pq-bd .k{background:#f1f5f9;border-radius:8px;padding:7px 10px} html.pq-dark #pq-bd .k{background:rgba(255,255,255,.06)}
+        #pq-bd .k small{display:block;color:#64748b;font-size:11px} #pq-bd .k b{font-size:15px;font-variant-numeric:tabular-nums}
+        #pq-bd table{width:100%;border-collapse:collapse;font-size:12px} #pq-bd th{text-align:left;color:#64748b;font-weight:600;padding:4px 6px;border-bottom:1px solid #e2e8f0}
+        #pq-bd td{padding:4px 6px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums} html.pq-dark #pq-bd td,html.pq-dark #pq-bd th{border-color:rgba(255,255,255,.08)}
+        #pq-bd .mut{color:#94a3b8} #pq-bd .ok{color:#15803d;font-weight:700} #pq-bd .bad{color:#b91c1c;font-weight:700}
+        #pq-bd .cols{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media (max-width:800px){#pq-bd .cols{grid-template-columns:1fr}}
+        #pq-bd .x{margin-left:auto;border:0;background:none;font-size:20px;cursor:pointer;color:inherit}`);
+      const k = bdCalc(b), r = BD.st, t = bdTimes(r, k);
+      const lgAll = BD.blog ? BD.blog() : null, lg = (lgAll && (lgAll.rows || []).find((x) => x.id === BATCH_ID)) || null;
+      const hmS = (sec) => (sec ? new Date(sec * 1000).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '–');
+      const hmM = (ms) => (ms ? new Date(ms).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '–');
+      const kv = (label, val, cls = '') => `<div class="k"><small>${label}</small><b class="${cls}">${val}</b></div>`;
+      const created = b.created_at ? Date.parse(String(b.created_at).replace(' ', 'T')) : 0;
+      const plRows = k.live.slice().sort((a, b2) => String(a.alias || '').length - String(b2.alias || '').length || String(a.alias || '').localeCompare(String(b2.alias || '')))
+        .map((p) => { const tp = +p.total_products || 0, tc = Math.min(+p.total_collected || 0, tp); return `<tr><td><b>${escHtml(String(p.alias || '–').toUpperCase())}</b></td><td><a href="/picklists/${escHtml(p.idpicklist)}">${escHtml(p.picklistid || p.idpicklist)}</a></td><td>${tc}/${tp}</td><td class="${p.status === 'closed' ? 'ok' : tp && tc >= tp ? 'ok' : ''}">${escHtml(p.status === 'closed' ? 'closed' : tp && tc >= tp ? 'picked' : tc ? 'picking' : 'open')}</td></tr>`; }).join('');
+      const todo = k.L.filter((x) => x.got < x.need);
+      const locRows = todo.slice(0, 40).map((x) => `<tr><td><b>${escHtml(x.k)}</b></td><td>${x.got}/${x.need}</td><td class="mut">${escHtml(x.skus.map((s2) => s2.code).join(', ')).slice(0, 80)}</td></tr>`).join('');
+      box.innerHTML = `<div style="display:flex;align-items:center;gap:10px"><h2>Batch ${escHtml(b.picklist_batchid || BATCH_ID)}${b.title ? ` · ${escHtml(b.title)}` : ''}</h2><span class="mut">${escHtml(b.type || '')} · ${escHtml(b.status || '')}</span><button class="x" data-bdx aria-label="Close">×</button></div>
+        <h3>Who</h3><div class="g">
+          ${kv('Picking now', escHtml(whoName(b) || 'nobody'))}
+          ${kv('Made', `${hmM(created || (lg && lg.made))}${lg && lg.made_byName ? ` · ${escHtml(lg.made_byName)}` : ''}`)}
+          ${kv('Had it', lg && lg.a && lg.a.length ? lg.a.map(([t2, , n]) => `${hmM(t2)} ${escHtml(n || 'nobody')}`).join(' → ') : '–')}
+          ${lg && lg.flag ? kv('Flag', `🚩 ${escHtml(lg.flagName || '')} gave it back after ${lg.flag.mins} min`, 'bad') : ''}
+        </div>
+        <h3>Progress</h3><div class="g">
+          ${kv('Picked', `${k.pct}% · ${int(k.items)}/${int(k.total)} items`)}
+          ${kv('Stops', `${int(k.stopsDone)}/${int(k.stops)} done`)}
+          ${kv('Aisles', int(k.aisles))}
+          ${kv('Picklists', `${int(k.live.length)}${k.cancelled ? ` <span class="mut">(+${k.cancelled} cancelled)</span>` : ''}`)}
+          ${kv('Closed', `${int(k.closed)}/${int(k.live.length)}`)}
+          ${kv('SKUs', int((b.products || []).length))}
+        </div>
+        <h3>Times ${r ? '' : '<span class="mut" style="text-transform:none;letter-spacing:0">· not in the batch study, so no times</span>'}</h3>${r ? `<div class="g">
+          ${kv('State', escHtml(r.state || '–'))}
+          ${kv('Bind (made → all bound)', mmss(r.bind), r.bind == null ? '' : r.bind < 120 || (r.bind >= 300 && r.bind <= 540) ? 'ok' : r.bind > 540 ? 'bad' : '')}
+          ${kv('Setup (made → 1st pick)', mmss(r.setup))}
+          ${kv('Bound → 1st pick', mmss(r.toFirst), r.toFirst == null ? '' : r.toFirst <= 90 ? 'ok' : 'bad')}
+          ${kv('First pick', hmS(r.first))}
+          ${kv(t && t.done ? 'Pick time' : 'Elapsed', mmss(t && t.el), t && t.tg && t.el != null && t.started ? (t.el <= t.tg ? 'ok' : 'bad') : '')}
+          ${kv('Target (normal)', mmss(t && t.tg))}
+          ${kv('Target (good)', mmss(t && t.good))}
+          ${t && t.proj ? kv('On pace for', mmss(t.proj), t.tg ? (t.proj <= t.tg ? 'ok' : 'bad') : '') : ''}
+          ${kv('Longest gap', mmss(r.maxGap), r.maxGap > 300 ? 'bad' : '')}
+          ${kv('Pauses (10+ min)', mmss(r.pause))}
+          ${kv('Breaks in it', mmss(r.brk))}
+          ${r.perStop != null ? kv('Per stop', `${Math.round(r.perStop)} s`) : ''}
+        </div>` : ''}
+        <div class="cols"><div><h3>Picklists</h3><table><tr><th>Slot</th><th>Picklist</th><th>Items</th><th>State</th></tr>${plRows || '<tr><td colspan="4" class="mut">none</td></tr>'}</table></div>
+        <div><h3>Stops still to do (${todo.length})</h3><table><tr><th>Location</th><th>Picked</th><th>Products</th></tr>${locRows || '<tr><td colspan="3" class="ok">all picked</td></tr>'}</table>${todo.length > 40 ? `<div class="mut">+${todo.length - 40} more</div>` : ''}</div></div>`;
+    }
+    if (BATCH_ID) {
+      bdStudy();
+      setInterval(() => { if (!document.hidden) bdStudy(); }, 30000);
+    }
+    if (BATCH_ID) {
       setTimeout(mmTick, 800);
       setInterval(() => { if (!document.hidden) mmTick(); }, 20000);
-      document.addEventListener('click', () => { if (mmOn) setTimeout(mmTick, 1500); }, true); // a tick on a line → fresh numbers soon
+      document.addEventListener('click', (e) => { if (!e.target.closest('#pq-bd-ov, #pq-perf')) setTimeout(mmTick, 1500); }, true); // a tick on a line → fresh numbers soon
     }
 
     // ---------- unbound batch with picks → message ----------
@@ -1865,6 +2008,7 @@
       let blog = null, blogAt = 0;
       const hm2 = (t) => new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
       async function blogLoad() { try { blog = await (await fetch(`${URL_}/blog`, { credentials: 'omit', cache: 'no-store' })).json(); blogAt = Date.now(); } catch (_) {} return blog; }
+      BD.blogLoad = () => (blog && Date.now() - blogAt < 20000 ? Promise.resolve(blog) : blogLoad()); BD.blog = () => blog; // for the details panel
       addStyle('pq-bt-style', `
         .pq-bt{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:5px;font:700 10px system-ui,sans-serif;background:#e0e7ff;color:#3730a3;vertical-align:middle;white-space:nowrap}
         .pq-bt.flag{background:none;padding:0;font-size:12px;cursor:help} html.pq-dark .pq-bt{background:rgba(99,102,241,.2);color:#c7d2fe} html.pq-dark .pq-bt.flag{background:rgba(239,68,68,.2);color:#fecaca}
@@ -1901,12 +2045,13 @@
         const h = document.querySelector('h1.page-title, .page-title h1, h1');
         if (!h || document.getElementById('pq-bt-chip')) return;
         const c = document.createElement('button');
-        c.id = 'pq-bt-chip'; c.type = 'button'; c.title = 'who made this batch / who had it';
-        c.textContent = '🧾';
-        c.style.cssText = 'margin-left:8px;border:0;background:none;cursor:pointer;font-size:15px;opacity:.45;vertical-align:middle;position:relative';
+        c.id = 'pq-bt-chip'; c.type = 'button'; c.title = 'everything about this batch: who, progress, times, picklists, stops to do';
+        c.textContent = '🧾 Details';
+        c.style.cssText = 'margin-left:10px;border:1px solid #cbd5e1;border-radius:7px;background:none;cursor:pointer;font:600 13px system-ui,sans-serif;padding:3px 10px;opacity:.8;vertical-align:middle;position:relative;color:inherit';
         c.onmouseenter = () => (c.style.opacity = '1'); c.onmouseleave = () => (c.style.opacity = '.45');
         c.onclick = async (e) => {
           e.stopPropagation();
+          if (BATCH_ID) { bdOpen(); return; }
           let pop = document.getElementById('pq-bt-pop');
           if (pop) { pop.remove(); return; }
           if (!blog || Date.now() - blogAt > 20000) await blogLoad();
@@ -2124,6 +2269,8 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.30', d: '29 Dec 2026', n: ['📊 Every batch page: bar at the top with who, stops, % picked, elapsed / target and the pace it is on', '🧾 The 🧾 on a batch page is now a Details button: who made / had it, progress, all times from the batch study, picklists and the stops still to do'] },
+    { v: '4.29', d: '29 Dec 2026', n: ['🏷️ Auto batch: Take over button when it runs on another PC (it stays on yours, others only take it back after 5 min silence)', '⏱️ Auto batch: elapsed / target time next to each batch (target from the batch study)'] },
     { v: '4.28', d: '28 Dec 2026', n: ['📉 Manco button on the picklist page (shift leaders): per line that is not fully picked, takes the missing amount off that location with reason manco. Asks first, only once per line'] },
     { v: '4.27', d: '27 Dec 2026', n: ['📊 MEGAMULTI bar on the picklist page counts from the slot letter (A–Z, AA–AZ, BA…): batch size read once and kept, checked again every 5 min'] },
     { v: '4.26', d: '27 Dec 2026', n: ['📊 MEGAMULTI progress bar now also on the picklist page while you pack: which picklist you are on (from the slot letter) of how many', '🔔 Combo changed popup checks the batch the picklist is in now: no popup from old comments of a cancelled MEGAMULTI, and it shows the real change'] },
@@ -5838,8 +5985,10 @@
         renderAuto();
         return;
       }
-      const mine = !st.runner || st.runner.pc === AUTO_PC || (st.now || Date.now()) - st.runner.ts >= 90000;
+      const hold = st.pin && st.runner && st.pin === st.runner.pc ? 300000 : 90000;
+      const mine = !st.runner || st.runner.pc === AUTO_PC || (st.now || Date.now()) - st.runner.ts >= hold;
       autoOther = mine ? false : st.runner.name || 'another PC';
+      if (!mine && autoPeople.size) autoPeople.clear(); // another PC runs it now: its list counts (taken back over from the worker if it comes back here)
       if (!autoOn) { gApplyCfg(st.cfg); autoOn = true; autoOnAt = st.at; autoStop = ''; autoErr = ''; autoHalt.clear(); autoIdleUntil = 0; }
       renderAuto();
     }
@@ -5888,6 +6037,27 @@
       autoAddLog(`− ${userName(uid)}: ${why} · out until they make a batch themselves`);
     }
 
+    // target + elapsed per batch: from the batch study (worker), read at most once a minute
+    let stRows = null, stAt = 0;
+    function studyRows() {
+      if (!GS || Date.now() - stAt < 60000) return;
+      stAt = Date.now();
+      fetch(`${GS.url}/study`, { credentials: 'omit', cache: 'no-store' }).then((r) => r.json()).then((j) => {
+        stRows = new Map(((j && j.rows) || []).map((r) => [String(r.id), r]));
+        renderAuto();
+      }).catch(() => {});
+    }
+    const mmss = (sec) => { sec = Math.max(0, Math.round(sec)); const m = Math.floor(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}` : `${m}:${String(sec % 60).padStart(2, '0')}`; };
+    function timeTxt(id) {
+      studyRows();
+      const r = stRows && stRows.get(String(id));
+      if (!r) return '';
+      const from = r.first || r.seen; // picking time counts from the first pick, before that from when the batch was seen
+      const el = from ? Date.now() / 1000 - from : null;
+      const tg = r.target && r.target.typical;
+      if (el == null) return '';
+      return ` · ${r.first ? '' : 'not started · '}⏱ ${mmss(el)}${tg ? ` / 🎯 ${mmss(tg)}${r.first && el > tg ? ' ⚠' : ''}` : ''}`;
+    }
     function autoText(s) {
       if (s.st === 'off') return ['', 'auto is off'];
       if (s.st === 'look') return ['wait', 'checking…'];
@@ -5897,7 +6067,7 @@
         const more = s.n > 1 ? ` · +${s.n - 1} more open` : '';
         if (b.err) return ['wait', `batch ${b.nr} · can't read it (${b.err})${more}`];
         if (!b.units) return ['wait', `batch ${b.nr} · can't read how much is picked${more}`];
-        return ['go', `batch ${b.nr} · ${b.v}/${b.units} picked${more}`];
+        return ['go', `batch ${b.nr} · ${b.v}/${b.units} picked${timeTxt(b.id)}${more}`];
       }
       return [s.st === 'cap' || s.st === 'err' ? 'bad' : 'wait', s.txt || ''];
     }
@@ -5974,7 +6144,7 @@
         `${pickable.map((u) => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}</select>`;
       const notes = [];
       if (autoStop) notes.push(`<div class="cb-auto-note cb-warn">⚠ ${esc(autoStop)}</div>`);
-      if (autoOn && autoOther) notes.push(`<div class="cb-auto-note cb-muted">${typeof autoOther === 'string' ? `Runs on ${esc(autoOther)}'s PC${G && G.byName ? ` · turned on by ${esc(G.byName)} ${esc(hm(G.at))}` : ''} · you can turn it off here` : 'Runs in another tab on this PC'}</div>`);
+      if (autoOn && autoOther) notes.push(`<div class="cb-auto-note cb-muted">${typeof autoOther === 'string' ? `Runs on ${esc(autoOther)}'s PC${G && G.byName ? ` · turned on by ${esc(G.byName)} ${esc(hm(G.at))}` : ''} · you can turn it off here <button class="cb-btn" data-act="autoclaim" title="Run it on this PC from now on (the other PC stops, and only takes it back if this PC is gone for 5 min)">Take over</button>` : 'Runs in another tab on this PC'}</div>`);
       if (GS && autoOn && !autoOther && G && G.byName) notes.push(`<div class="cb-auto-note cb-muted">Runs on this PC · turned on by ${esc(G.byName)} ${esc(hm(G.at))} · on for every PC</div>`);
       if (autoOn && autoErr) notes.push(`<div class="cb-auto-note cb-warn">⚠ ${esc(autoErr)}</div>`);
       const logSrc = GS && autoOther && G ? (G.rlog || []) : autoLog;
@@ -5995,6 +6165,14 @@
       if (!el || el.disabled) return;
       if (el.dataset.act === 'autotoggle') autoToggle();
       else if (el.dataset.act === 'autosync') { el.textContent = '…'; gPoll().finally(() => renderAuto()); }
+      else if (el.dataset.act === 'autoclaim') {
+        el.disabled = true; el.textContent = 'Taking over…';
+        gSend('claim').then((r) => {
+          if (!r || !r.ok) { alert(`Could not take over: ${(r && r.err) || 'worker not reachable'}`); renderAuto(); return; }
+          gTakeOver(r.state); gApply(r.state);
+          if (AUTO_TOP) autoTick().catch((e2) => console.warn('[auto batch]', e2));
+        });
+      }
       else if (el.dataset.act === 'optshow') { optShow = !optShow; store.set('cb_opt_show', optShow); showTab('opt'); }
       else if (el.dataset.act === 'autoskip') {
         const u = el.dataset.u, id = String(el.dataset.b);
