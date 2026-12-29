@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.34
+// @version      4.35
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -740,7 +740,7 @@
     autoNext: 'In a batch: the shipment is made → the next picklist that still needs packing opens by itself.',
     pickAllKey: 'A on a picklist = Picqer\'s own Pick alles button. No such button for you there: every line gets ticked one by one (only teams with true pick all).',
     pickStats: 'Ctrl+Alt+P: who is picking right now (last 15 min, idle time), who packs, and charts per hour for any day. Bunsenstraat / Barnsteen at the top: switch warehouse. The idle alert is for the pickers of your own warehouse.',
-    leaderboard: 'Packing points of the last 15 min: by how many products a picklist has to scan (1 product 1,334, each extra +0,4, max 12; Clearly x1,25). Every warehouse (Bunsenstraat, Barnsteen) has its own board and king. Your rank bottom right (the warehouse you work in), Ctrl+Alt+L for everyone: switch warehouse at the top. Points are coins for the shop, crates and the pass (🪙 at the top), the same everywhere.',
+    leaderboard: 'Packing points of the last 15 min: by how many products a picklist has to scan (1 product 1,334, each extra +0,4, on a single (1 kind) +0,1; max 12; Clearly x1,25). Every warehouse (Bunsenstraat, Barnsteen) has its own board and king. Your rank bottom right (the warehouse you work in), Ctrl+Alt+L for everyone: switch warehouse at the top. Points are coins for the shop, crates and the pass (🪙 at the top), the same everywhere.',
     cardColor: 'A colored bar per product code on picklists, so look-alike products are easy to tell apart.',
     shiftTools: 'For shift leaders. Ctrl+Alt+S = Batch study (the next N batches timed: bind, first pick, pick time per stop / item, a realistic target and how everyone does). AANVULADVIES pill next to BE Pick-up / EIGENAAR (how many replenish advices there are, click = that page, every 60 sec). On a batch named MEGAMULTI: a progress bar at the top (picklists picked, items, %). And a message when a batch somebody is picking still has unbound picklists (no letter or no container) while there are picks on it.',
     upsellHide: 'On for everyone. Under product names some webshops add lines like "_upsell_type: bundle", "__kaching_bundles: …", "_bundle_id: …" or "_instant-ref: …". Those lines are hidden, the product name and location stay.',
@@ -2277,6 +2277,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.35', d: '29 Dec 2026', n: ['🏆 Singles (1 kind of product): +0,1 per extra piece instead of +0,4'] },
     { v: '4.34', d: '29 Dec 2026', n: ['🎯 Packing colors: 75+ blue · 60+ dark green · 45+ green · 32+ orange · less red'] },
     { v: '4.33', d: '29 Dec 2026', n: ['🔁 Shift+R and the update icon follow the script you have (the TEST one checks the test file)'] },
     { v: '4.32', d: '29 Dec 2026', n: ['👆 Leaderboard (Ahmad): click a name → every picklist they closed in the last 15 min, gap to the one before, target, points + details with the breakdown', '🏆 Packing points by how many products a picklist has to scan: 1 product = 1,334, every extra one +0,4 (max 12). Clearly picklists count x1,25'] },
@@ -7517,7 +7518,7 @@
         const r = by.get(String(p.closed_by_iduser)) || { id: String(p.closed_by_iduser), picklists: 0, multis: 0, singles: 0, points: 0 };
         r.picklists++;
         if (codes.size >= 2) r.multis++; else r.singles++;
-        r.points = Math.round((r.points + Math.min(12, 1.334 + 0.4 * (units - 1))) * 1000) / 1000; // same norm as the worker (without the shop bonus)
+        r.points = Math.round((r.points + Math.min(12, 1.334 + (codes.size >= 2 ? 0.4 : 0.1) * (units - 1))) * 1000) / 1000; // same norm as the worker (without the shop bonus)
         by.set(r.id, r);
       }
       return [...by.values()];
@@ -9601,7 +9602,7 @@
     function packedHtml() {
       const r0 = ranked(whById(viewWh()).id).find((x) => x.id === pkWho) || { id: pkWho, name: '#' + pkWho };
       if (pkData && Date.now() - (pkData.got || 0) > 30000) { pkData.got = Date.now(); loadPacked(pkWho, true); } // fresh every 30 s while open
-      const N = (pkData && pkData.norm) || { first: 1.334, extra: 0.4, max: 12 }, spp = pkData && pkData.secPerPt;
+      const N = (pkData && pkData.norm) || { first: 1.334, extra: 0.4, extraSingle: 0.1, max: 12 }, spp = pkData && pkData.secPerPt;
       const L = ((pkData && pkData.rows) || []).slice();
       const ts = (x) => Date.parse(String(x.at || '').replace(' ', 'T'));
       const n2 = (x) => String(Math.round(x * 1000) / 1000).replace('.', ',');
@@ -9612,9 +9613,9 @@
         const tg = spp && x.kind === 'pl' ? x.pts * spp : null;
         const cls = gap == null || tg == null ? '' : gap <= tg ? 'pk-ok' : gap <= tg * 1.5 ? 'pk-mid' : 'pk-bad';
         const open = pkOpen.has(x.pl + x.at);
-        const base = x.units ? Math.min(N.max, N.first + N.extra * (x.units - 1)) : null;
+        const per = x.codes === 1 ? (N.extraSingle != null ? N.extraSingle : 0.1) : N.extra;
         const bd = x.kind === 'err' ? 'shipment error: half the points of this picklist (the packer could not close it)'
-          : `1st product ${n2(N.first)} + ${n2(N.extra)} × ${x.units - 1} extra = ${n2(N.first + N.extra * (x.units - 1))}${N.first + N.extra * (x.units - 1) > N.max ? ` → max ${n2(N.max)}` : ''}${x.x && x.x !== 1 ? ` × ${n2(x.x)} (shop bonus)` : ''} = <b>${n2(x.pts)}</b>`;
+          : `1st product ${n2(N.first)} + ${n2(per)} × ${x.units - 1} extra${x.codes === 1 ? ' (single: 1 kind)' : ''} = ${n2(N.first + per * (x.units - 1))}${N.first + per * (x.units - 1) > N.max ? ` → max ${n2(N.max)}` : ''}${x.x && x.x !== 1 ? ` × ${n2(x.x)} (shop bonus)` : ''} = <b>${n2(x.pts)}</b>`;
         return `<tr class="${cls}"><td>${escHtml(String(x.at || '').slice(11, 16))}</td><td><a href="/picklists/${escHtml(x.pl)}" target="_blank">${escHtml(x.nr || x.pl)}</a></td>
           <td>${x.kind === 'err' ? '<i>shipment error</i>' : `${x.units} <small>${x.codes} kind${x.codes === 1 ? '' : 's'}</small>`}</td>
           <td>${mmssL(gap)}</td><td>${mmssL(tg)}</td><td><b>${n2(x.pts)}</b>${x.x && x.x !== 1 ? ' <small>×' + n2(x.x) + '</small>' : ''}</td>
