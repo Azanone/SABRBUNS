@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.31
+// @version      4.32
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -2274,7 +2274,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
-    { v: '4.31', d: '29 Dec 2026', n: ['👆 Leaderboard (Ahmad): click a name → every picklist they closed in the last 15 min, gap to the one before, target, points + details with the breakdown', '🏆 Packing points by how many products a picklist has to scan: 1 product = 1,334, every extra one +0,4 (max 12). Clearly picklists count x1,25'] },
+    { v: '4.32', d: '29 Dec 2026', n: ['👆 Leaderboard (Ahmad): click a name → every picklist they closed in the last 15 min, gap to the one before, target, points + details with the breakdown', '🏆 Packing points by how many products a picklist has to scan: 1 product = 1,334, every extra one +0,4 (max 12). Clearly picklists count x1,25'] },
     { v: '4.30', d: '29 Dec 2026', n: ['📊 Every batch page: bar at the top with who, stops, % picked, elapsed / target and the pace it is on', '🧾 The 🧾 on a batch page is now a Details button: who made / had it, progress, all times from the batch study, picklists and the stops still to do'] },
     { v: '4.29', d: '29 Dec 2026', n: ['🏷️ Auto batch: Take over button when it runs on another PC (it stays on yours, others only take it back after 5 min silence)', '⏱️ Auto batch: elapsed / target time next to each batch (target from the batch study)'] },
     { v: '4.28', d: '28 Dec 2026', n: ['📉 Manco button on the picklist page (shift leaders): per line that is not fully picked, takes the missing amount off that location with reason manco. Asks first, only once per line'] },
