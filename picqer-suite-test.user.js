@@ -2274,7 +2274,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
-    { v: '4.31', d: '29 Dec 2026', n: ['🏆 Packing points by how many products a picklist has to scan: 1 product = 1,334, every extra one +0,4 (max 12). Clearly picklists count x1,25'] },
+    { v: '4.31', d: '29 Dec 2026', n: ['👆 Leaderboard (Ahmad): click a name → every picklist they closed in the last 15 min, gap to the one before, target, points + details with the breakdown', '🏆 Packing points by how many products a picklist has to scan: 1 product = 1,334, every extra one +0,4 (max 12). Clearly picklists count x1,25'] },
     { v: '4.30', d: '29 Dec 2026', n: ['📊 Every batch page: bar at the top with who, stops, % picked, elapsed / target and the pace it is on', '🧾 The 🧾 on a batch page is now a Details button: who made / had it, progress, all times from the batch study, picklists and the stops still to do'] },
     { v: '4.29', d: '29 Dec 2026', n: ['🏷️ Auto batch: Take over button when it runs on another PC (it stays on yours, others only take it back after 5 min silence)', '⏱️ Auto batch: elapsed / target time next to each batch (target from the batch study)'] },
     { v: '4.28', d: '28 Dec 2026', n: ['📉 Manco button on the picklist page (shift leaders): per line that is not fully picked, takes the missing amount off that location with reason manco. Asks first, only once per line'] },
@@ -7663,6 +7663,11 @@
       .pq-lb-ov .lb-gear:hover{color:var(--fg)}
       .pq-lb-ov .lb-row.click{cursor:pointer;transition:background .12s}
       .pq-lb-ov .lb-row.click:hover{background:var(--hi)}
+      .pq-lb-ov .lb-btn{font:600 11px system-ui,sans-serif;padding:2px 8px;border:1px solid rgba(127,127,127,.35);border-radius:6px;background:none;color:inherit;cursor:pointer}
+      .pq-lb-ov .pk-t{width:100%;border-collapse:collapse;font-size:12px;margin-top:6px} .pq-lb-ov .pk-t th{text-align:left;opacity:.65;font-weight:600;padding:4px 6px;border-bottom:1px solid rgba(127,127,127,.25)}
+      .pq-lb-ov .pk-t td{padding:4px 6px;border-bottom:1px solid rgba(127,127,127,.12);font-variant-numeric:tabular-nums} .pq-lb-ov .pk-t a{color:#6366f1;font-weight:700;text-decoration:none}
+      .pq-lb-ov .pk-t tr.pk-ok td:nth-child(4){color:#16a34a;font-weight:700} .pq-lb-ov .pk-t tr.pk-mid td:nth-child(4){color:#d97706;font-weight:700} .pq-lb-ov .pk-t tr.pk-bad td:nth-child(4){color:#dc2626;font-weight:700}
+      .pq-lb-ov .pk-t tr.pk-bd td{opacity:.85;font-size:12px;background:rgba(127,127,127,.07)}
       .pq-lb-ov .lb-back{border:1px solid var(--line);background:var(--soft);color:var(--fg);font:600 12px system-ui;padding:5px 10px;border-radius:7px;cursor:pointer;margin:10px 0 6px}
       .pq-lb-ov .lb-who{font:700 17px system-ui;margin:4px 0 0}
       .pq-lb-ov .lb-tabs{display:flex;gap:4px;margin:10px 0 2px;padding:3px;background:var(--soft);border:1px solid var(--line);border-radius:9px;width:max-content}
@@ -7988,6 +7993,9 @@
       ov.querySelectorAll('[data-whv]').forEach((b) => (b.onclick = () => { if (listTab === 'total') totWh = b.dataset.whv; else setView(b.dataset.whv); showList(true); }));
       ov.querySelector('.lb-gear').onclick = () => { close('pq-lb-ov'); lbGear(); };
       ov.querySelectorAll('[data-who]').forEach((b) => (b.onclick = () => loadWho(b.dataset.who)));
+      ov.querySelectorAll('[data-pk]').forEach((b) => (b.onclick = () => loadPacked(b.dataset.pk)));
+      ov.querySelector('[data-pkback]')?.addEventListener('click', () => { pkWho = null; pkData = null; showList(true); });
+      ov.querySelectorAll('[data-pkd]').forEach((b) => (b.onclick = () => { const k = b.dataset.pkd; if (pkOpen.has(k)) pkOpen.delete(k); else pkOpen.add(k); showList(true); }));
       ov.querySelector('[data-lb="back"]')?.addEventListener('click', () => { who = null; showList(true); });
       const q = ov.querySelector('.lb-q');
       if (q) {
@@ -9575,13 +9583,51 @@
         <h3>⛏ Picked per hour <small style="color:var(--mut);font-weight:500">pick points of completed batches</small></h3>${K ? bars(K, lo, hi, '#10b981', fmt) : '<div class="lb-empty">no picking data for this day · the middle stop counts picking from 10 Nov 2026 on</div>'}
         ${chBusy ? `<div class="lb-meta" style="margin-top:8px">${escHtml(chBusy)}</div>` : ''}`;
     }
+    // Ahmad: click a name → every picklist they closed in the last 15 min, with the gap to the one before, a target and the points
+    let pkWho = null, pkData = null, pkErr = '', pkOpen = new Set();
+    const mmssL = (sec) => { if (sec == null || !isFinite(sec)) return '–'; sec = Math.max(0, Math.round(sec)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
+    async function loadPacked(id, quiet) {
+      if (!URL_) return;
+      if (!quiet) { pkWho = id; pkData = null; pkErr = ''; pkOpen = new Set(); showList(true); }
+      try { pkData = await (await fetch(`${URL_}/packed?id=${encodeURIComponent(id)}&wh=${encodeURIComponent(viewWh() || '')}`, { credentials: 'omit', cache: 'no-store' })).json(); pkData.got = Date.now(); pkErr = ''; }
+      catch (_) { pkErr = 'could not reach the worker'; }
+      if (pkWho === id) showList(true);
+    }
+    function packedHtml() {
+      const r0 = ranked(whById(viewWh()).id).find((x) => x.id === pkWho) || { id: pkWho, name: '#' + pkWho };
+      if (pkData && Date.now() - (pkData.got || 0) > 30000) { pkData.got = Date.now(); loadPacked(pkWho, true); } // fresh every 30 s while open
+      const N = (pkData && pkData.norm) || { first: 1.334, extra: 0.4, max: 12 }, spp = pkData && pkData.secPerPt;
+      const L = ((pkData && pkData.rows) || []).slice();
+      const ts = (x) => Date.parse(String(x.at || '').replace(' ', 'T'));
+      const n2 = (x) => String(Math.round(x * 1000) / 1000).replace('.', ',');
+      let prev = null;
+      const rows = L.map((x) => {
+        const t = ts(x), gap = prev != null && x.kind === 'pl' && t > prev ? (t - prev) / 1000 : null;
+        if (x.kind === 'pl' && isFinite(t)) prev = t;
+        const tg = spp && x.kind === 'pl' ? x.pts * spp : null;
+        const cls = gap == null || tg == null ? '' : gap <= tg ? 'pk-ok' : gap <= tg * 1.5 ? 'pk-mid' : 'pk-bad';
+        const open = pkOpen.has(x.pl + x.at);
+        const base = x.units ? Math.min(N.max, N.first + N.extra * (x.units - 1)) : null;
+        const bd = x.kind === 'err' ? 'shipment error: half the points of this picklist (the packer could not close it)'
+          : `1st product ${n2(N.first)} + ${n2(N.extra)} × ${x.units - 1} extra = ${n2(N.first + N.extra * (x.units - 1))}${N.first + N.extra * (x.units - 1) > N.max ? ` → max ${n2(N.max)}` : ''}${x.x && x.x !== 1 ? ` × ${n2(x.x)} (shop bonus)` : ''} = <b>${n2(x.pts)}</b>`;
+        return `<tr class="${cls}"><td>${escHtml(String(x.at || '').slice(11, 16))}</td><td><a href="/picklists/${escHtml(x.pl)}" target="_blank">${escHtml(x.nr || x.pl)}</a></td>
+          <td>${x.kind === 'err' ? '<i>shipment error</i>' : `${x.units} <small>${x.codes} kind${x.codes === 1 ? '' : 's'}</small>`}</td>
+          <td>${mmssL(gap)}</td><td>${mmssL(tg)}</td><td><b>${n2(x.pts)}</b>${x.x && x.x !== 1 ? ' <small>×' + n2(x.x) + '</small>' : ''}</td>
+          <td><button class="lb-btn" data-pkd="${escHtml(x.pl + x.at)}">${open ? 'hide' : 'details'}</button></td></tr>${open ? `<tr class="pk-bd"><td colspan="7">${bd}</td></tr>` : ''}`;
+      });
+      const tot = L.reduce((a, x) => a + (+x.pts || 0), 0), units = L.reduce((a, x) => a + (+x.units || 0), 0);
+      return `<div class="lb-meta"><button class="lb-btn" data-pkback>‹ back</button> <b>${nm(r0)}</b> · last ${Math.round(WIN / 60000)} min · ${L.filter((x) => x.kind === 'pl').length} picklists · ${units} products · ${n2(tot)} pts${pkErr ? ' · ⚠ ' + escHtml(pkErr) : ''}</div>
+        <div class="lb-meta">gap = time since they closed the picklist before (Picqer gives no scan times, so close to close) · target = points × ${spp ? `${n2(spp)} s` : '…'} per point (what the whole warehouse does now, median)</div>
+        ${!pkData ? `<div class="lb-empty">${pkErr ? '' : 'Loading…'}</div>` : L.length ? `<table class="pk-t"><tr><th>Closed</th><th>Picklist</th><th>Products</th><th>Gap</th><th>Target</th><th>Points</th><th></th></tr>${rows.join('')}</table>` : '<div class="lb-empty">Nothing in the last 15 min</div>'}`;
+    }
     function packHtml() {
+      if (pkWho && isOwner()) return packedHtml();
       const vw = whById(viewWh()), list = ranked(vw.id);
       const mins = Math.round(WIN / 60000);
       const at = data && data.at ? new Date(data.at).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '–';
       return `<div class="lb-meta">last ${mins} min · points by products to scan · Clearly x1,25${vw.name ? ' · ' + escHtml(vw.name) : ''} · ${at}${data && data.err ? ' · ⚠ ' + escHtml(data.err) : ''}</div>
-        ${list.length ? list.map((r) => `<div class="lb-row t-${r.tier}${r.id === ME_ID ? ' me' : ''}"><span class="r">${r.king ? '👑' : '#' + r.rank}</span>
-          <span class="nm">${nm(r)}${r.badges ? `<i class="lb-bd">${escHtml(r.badges)}</i>` : ''}<small>${r.n} closed · ${r.multis} multi · ${r.singles} single${r.king && r.kingMin != null ? ` · king ${r.kingMin} min` : ''}</small></span>
+        ${list.length ? list.map((r) => `<div class="lb-row t-${r.tier}${r.id === ME_ID ? ' me' : ''}${isOwner() && URL_ ? ' click" data-pk="' + escHtml(r.id) + '" title="Click: every picklist they closed in the last 15 min' : ''}"><span class="r">${r.king ? '👑' : '#' + r.rank}</span>
+          <span class="nm">${nm(r)}${r.badges ? `<i class="lb-bd">${escHtml(r.badges)}</i>` : ''}<small>${r.n} closed · ${r.units != null ? `${int(r.units)} products` : `${r.multis} multi · ${r.singles} single`}${r.king && r.kingMin != null ? ` · king ${r.kingMin} min` : ''}</small></span>
           <span class="v">${fmt(r.points)}<small>pts</small></span></div>`).join('') : `<div class="lb-empty">Nobody closed a picklist in the last ${mins} min</div>`}
         <div class="lb-legend"><span class="t-blue"><i></i>46+</span><span class="t-turq"><i></i>38+</span><span class="t-dgreen"><i></i>30+</span><span class="t-green"><i></i>21+</span><span class="t-orange"><i></i>14+</span><span class="t-red"><i></i>less</span><span>👑 king = #1 with 21+ · +20 coins a minute</span></div>`;
     }
