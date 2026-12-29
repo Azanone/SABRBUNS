@@ -38,7 +38,8 @@ window.PQ_TEAMS = {
         33116, // Mohamad Alamirat
         36789, // Denis Tuchiu
         18091, // Jacob Teffra
-        37110 // Tobias Vaartmans
+        37110, // Tobias Vaartmans
+        42037 // Dardan Ujkani
       ]
     },
     {
