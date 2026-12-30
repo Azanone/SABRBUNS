@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.43
+// @version      4.44
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -998,9 +998,9 @@
         // the "Zending maken" button of the popup the error is in, else the one on the page
         const pop = lastBox && lastBox.closest('.modal, dialog, [role="dialog"], #singles-picklist-dialogue');
         const byText = (root) => root && [...root.querySelectorAll('button, a.btn, input[type=submit]')].find((b) => visible(b) && /zending maken|create shipment/i.test(b.textContent || b.value || ''));
-        const btn = byText(pop) || (mode === 'single'
-          ? document.querySelector('#singles-picklist-dialogue .create-shipment-button, #singles-picklist-dialogue [class*="create-shipment"]')
-          : document.querySelector('.create-shipment-button'));
+        // = the popup's own submit (the button with the .creating-shipment-spinner in it). Never the page's button, that opens a 2nd popup
+        const subm = (root) => root && [...root.querySelectorAll('.creating-shipment-spinner')].map((sp) => sp.closest('button, a.btn, input[type=submit]')).find((b) => b && visible(b));
+        const btn = subm(pop) || subm(document) || byText(pop);
         fixBox(`✅ Order gefixt · ${low.length} product${low.length === 1 ? '' : 'en'} op prijs 1 (${escHtml(low.map((p) => p.productcode).join(', '))})<div style="font-weight:500;font-size:13px;margin-top:4px">${btn ? 'zending wordt opnieuw gemaakt…' : 'maak de zending opnieuw'}</div>`, 'ok');
         if (btn) setTimeout(() => btn.click(), 800);
         return true;
@@ -2341,6 +2341,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.44', d: '31 Dec 2026', n: ['🐛 Price fixer presses the Zending maken button inside the popup (no 2nd popup anymore)'] },
     { v: '4.43', d: '31 Dec 2026', n: ['🐛 Shipment errors are now also seen inside the Zending maken popup (price fixer + handler), and the fixer presses that popup button again'] },
     { v: '4.42', d: '31 Dec 2026', n: ['🏷️ Shipment error handler prints no internal label for errors the suite fixes itself (address / city too long)'] },
     { v: '4.41', d: '31 Dec 2026', n: ['💶 Price fixer also on "Item values are required to be greater than zero for customs declaration"'] },
