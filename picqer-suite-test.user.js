@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.40
+// @version      4.41
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -960,7 +960,7 @@
     }
 
     // ---- Sendcloud "Items value must be higher than 0.02": products with price 0 → price 1 (via the worker → Supabase), then try again
-    const PRICE_ERR = /items value must be higher than 0[.,]02/i;
+    const PRICE_ERR = /items value must be higher than 0[.,]02|item values are required to be greater than zero/i;
     const fixing = new Set();
     function fixBox(txt, kind) {
       let b = document.getElementById('pq-pricefix');
@@ -2330,6 +2330,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.41', d: '31 Dec 2026', n: ['💶 Price fixer also on "Item values are required to be greater than zero for customs declaration"'] },
     { v: '4.40', d: '31 Dec 2026', n: ['💶 Sendcloud "Items value must be higher than 0.02": the order gets fixed by itself (products with price 0 → price 1), a big message shows it, no internal label, and the shipment is made again'] },
     { v: '4.39', d: '30 Dec 2026', n: ['🏆 Multis: 2 + 0,4 per product (2 products = 2,8 · 3 = 3,2), no max anymore', '🎯 Packing colors: 69+ blue · 60+ dark green · 44+ green · 35+ orange · less red'] },
     { v: '4.37', d: '29 Dec 2026', n: ['🏆 Multis: 2 points for the first 2 products, +0,4 per product after that (singles stay 1,334 +0,1 per extra piece)'] },
