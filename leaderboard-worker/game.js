@@ -8,9 +8,9 @@
 //  · items from crates: boost, shield, freeze, skin off, double points event
 
 export const MULTI = 2, SINGLE = 1.334;
-// points per picklist = by how many products have to be scanned (the norm): 1 product = 1.334, every extra one +0.4, max 12.
+// points per picklist = by how many products have to be scanned (the norm), no max.
 // Some shops count heavier (Clearly x1.25): the worker puts that on the picklist as shopX.
-export const PTS_FIRST = 1.334, PTS_EXTRA = 0.4, PTS_EXTRA_SINGLE = 0.1, PTS_MAX = 12, PTS_MULTI = 2; // single (1 kind): 1.334 +0.1 per extra piece · multi: 2 for the first 2 products, +0.4 per product after that
+export const PTS_FIRST = 1.334, PTS_EXTRA = 0.4, PTS_EXTRA_SINGLE = 0.1, PTS_MAX = Infinity, PTS_MULTI = 2; // no max // single (1 kind): 1.334 +0.1 per extra piece · multi: 2 + 0.4 per product (2 products = 2.8)
 export const SHOP_X = { clearly: 1.25 }; // fulfilment customer name (lower case) → multiplier
 export const KING_MIN_POINTS = 21;   // green or better in the last 15 min
 export const KING_PER_MIN = 20;
@@ -224,7 +224,7 @@ export function pointsOf(p) {
   const codes = new Set(prods.map((x) => x.productcode));
   if (!codes.size) return null;
   const units = prods.reduce((a, x) => a + Math.max(1, +x.amount || 1), 0); // products to scan
-  const raw = codes.size >= 2 ? PTS_MULTI + PTS_EXTRA * Math.max(0, units - 2) : PTS_FIRST + PTS_EXTRA_SINGLE * (units - 1);
+  const raw = codes.size >= 2 ? PTS_MULTI + PTS_EXTRA * units : PTS_FIRST + PTS_EXTRA_SINGLE * (units - 1);
   const pts = r3(Math.min(PTS_MAX, raw) * (+p.shopX > 0 ? +p.shopX : 1));
   return codes.size >= 2 ? { multi: 1, single: 0, pts, units, codes: codes.size } : { multi: 0, single: 1, pts, units, codes: codes.size };
 }

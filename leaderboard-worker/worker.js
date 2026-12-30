@@ -195,7 +195,7 @@ export class Game extends DurableObject {
     const key = Object.keys(P.by).find((k) => k === `${wh}|${id}`) || Object.keys(P.by).find((k) => k.endsWith(`|${id}`));
     const rows = (key && P.by[key]) || [];
     return { at: P.at, id: String(id), wh: key ? key.split('|')[0] : String(wh), secPerPt: P.spp ? P.spp[key ? key.split('|')[0] : wh] || null : null,
-      norm: { first: PTS_FIRST, extra: PTS_EXTRA, extraSingle: PTS_EXTRA_SINGLE, multi: PTS_MULTI, max: PTS_MAX }, rows: rows.map(([pl, nr, at, units, codes, x, pts, kind]) => ({ pl, nr, at, units, codes, x, pts, kind })) };
+      norm: { first: PTS_FIRST, extra: PTS_EXTRA, extraSingle: PTS_EXTRA_SINGLE, multi: PTS_MULTI, max: isFinite(PTS_MAX) ? PTS_MAX : null }, rows: rows.map(([pl, nr, at, units, codes, x, pts, kind]) => ({ pl, nr, at, units, codes, x, pts, kind })) };
   }
   async boardAll() {
     const st = await this.load(), b = st.board;

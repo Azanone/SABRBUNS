@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL)
 // @namespace    trl.picqer.suite
-// @version      4.37
+// @version      4.39
 // @description  All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -734,7 +734,7 @@
     autoNext: 'In a batch: the shipment is made → the next picklist that still needs packing opens by itself.',
     pickAllKey: 'A on a picklist = Picqer\'s own Pick alles button. No such button for you there: every line gets ticked one by one (only teams with true pick all).',
     pickStats: 'Ctrl+Alt+P: who is picking right now (last 15 min, idle time), who packs, and charts per hour for any day. Bunsenstraat / Barnsteen at the top: switch warehouse. The idle alert is for the pickers of your own warehouse.',
-    leaderboard: 'Packing points of the last 15 min: by how many products a picklist has to scan (single: 1,334 +0,1 per extra piece; multi: 2 for the first 2 products +0,4 per extra; max 12; Clearly x1,25). Every warehouse (Bunsenstraat, Barnsteen) has its own board and king. Your rank bottom right (the warehouse you work in), Ctrl+Alt+L for everyone: switch warehouse at the top. Points are coins for the shop, crates and the pass (🪙 at the top), the same everywhere.',
+    leaderboard: 'Packing points of the last 15 min: by how many products a picklist has to scan (single: 1,334 +0,1 per extra piece; multi: 2 + 0,4 per product; Clearly x1,25). Every warehouse (Bunsenstraat, Barnsteen) has its own board and king. Your rank bottom right (the warehouse you work in), Ctrl+Alt+L for everyone: switch warehouse at the top. Points are coins for the shop, crates and the pass (🪙 at the top), the same everywhere.',
     cardColor: 'A colored bar per product code on picklists, so look-alike products are easy to tell apart.',
     shiftTools: 'For shift leaders. Ctrl+Alt+S = Batch study (the next N batches timed: bind, first pick, pick time per stop / item, a realistic target and how everyone does). AANVULADVIES pill next to BE Pick-up / EIGENAAR (how many replenish advices there are, click = that page, every 60 sec). On a batch named MEGAMULTI: a progress bar at the top (picklists picked, items, %). And a message when a batch somebody is picking still has unbound picklists (no letter or no container) while there are picks on it.',
     upsellHide: 'On for everyone. Under product names some webshops add lines like "_upsell_type: bundle", "__kaching_bundles: …", "_bundle_id: …" or "_instant-ref: …". Those lines are hidden, the product name and location stay.',
@@ -2271,6 +2271,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.39', d: '30 Dec 2026', n: ['🏆 Multis: 2 + 0,4 per product (2 products = 2,8 · 3 = 3,2), no max anymore', '🎯 Packing colors: 69+ blue · 60+ dark green · 44+ green · 35+ orange · less red'] },
     { v: '4.37', d: '29 Dec 2026', n: ['🏆 Multis: 2 points for the first 2 products, +0,4 per product after that (singles stay 1,334 +0,1 per extra piece)'] },
     { v: '4.36', d: '29 Dec 2026', n: ['🎯 Packing colors: 63+ blue · 55+ dark green · 40+ green · 32+ orange · less red'] },
     { v: '4.35', d: '29 Dec 2026', n: ['🏆 Singles (1 kind of product): +0,1 per extra piece instead of +0,4'] },
@@ -6826,7 +6827,7 @@
   //  LEADERBOARD + KING OF THE HILL + 🪙 PANEL (inventory · stats · shop) + SKINS + DROP CRATES
   //  points: by products to scan (1 = 1,334, +0,4 each extra, max 12; Clearly x1,25 on the worker) · lines with has_parts don't count (their parts do)
   //  colors = points in the last 15 min (nothing extrapolated):
-  //    63+ blue · 55+ dark green · 40+ green · 32+ orange · less red
+  //    69+ blue · 60+ dark green · 44+ green · 35+ orange · less red
   //  king of the hill = #1 with 21+ points: +20 coins every minute on top. Packing points are coins too.
   //  Warehouses (3.86): every warehouse in WAREHOUSES (worker) gets its own board + king; the lists have a switch,
   //  the rank card shows the warehouse you work in. Announcements (3.86): Shift+9 → 📢, see ANNOUNCEMENTS below.
@@ -7514,7 +7515,7 @@
         const r = by.get(String(p.closed_by_iduser)) || { id: String(p.closed_by_iduser), picklists: 0, multis: 0, singles: 0, points: 0 };
         r.picklists++;
         if (codes.size >= 2) r.multis++; else r.singles++;
-        r.points = Math.round((r.points + Math.min(12, codes.size >= 2 ? 2 + 0.4 * Math.max(0, units - 2) : 1.334 + 0.1 * (units - 1))) * 1000) / 1000; // same norm as the worker (without the shop bonus)
+        r.points = Math.round((r.points + (codes.size >= 2 ? 2 + 0.4 * units : 1.334 + 0.1 * (units - 1))) * 1000) / 1000; // same norm as the worker (without the shop bonus)
         by.set(r.id, r);
       }
       return [...by.values()];
@@ -7568,7 +7569,7 @@
 
     // colors: only what they really did in the last 15 min
     const per15 = (pts) => pts * 900000 / WIN;
-    const tierOf = (p) => (p >= 63 ? 'blue' : p >= 55 ? 'dgreen' : p >= 40 ? 'green' : p >= 32 ? 'orange' : 'red');
+    const tierOf = (p) => (p >= 69 ? 'blue' : p >= 60 ? 'dgreen' : p >= 44 ? 'green' : p >= 35 ? 'orange' : 'red');
     // pickers: live from the open batches (what is collected), checked every minute by the middle stop
     //  colors = pick points in the last 15 min · only people who collected something in the last hour count as picking
     const pickTier = (m) => (m >= 75 ? 'blue' : m >= 60 ? 'turq' : m >= 45 ? 'dgreen' : m >= 30 ? 'green' : m >= 18 ? 'orange' : 'red');
@@ -9598,7 +9599,7 @@
     function packedHtml() {
       const r0 = ranked(whById(viewWh()).id).find((x) => x.id === pkWho) || { id: pkWho, name: '#' + pkWho };
       if (pkData && Date.now() - (pkData.got || 0) > 30000) { pkData.got = Date.now(); loadPacked(pkWho, true); } // fresh every 30 s while open
-      const N = (pkData && pkData.norm) || { first: 1.334, extra: 0.4, extraSingle: 0.1, multi: 2, max: 12 }, spp = pkData && pkData.secPerPt;
+      const N = (pkData && pkData.norm) || { first: 1.334, extra: 0.4, extraSingle: 0.1, multi: 2, max: null }, spp = pkData && pkData.secPerPt;
       const L = ((pkData && pkData.rows) || []).slice();
       const ts = (x) => Date.parse(String(x.at || '').replace(' ', 'T'));
       const n2 = (x) => String(Math.round(x * 1000) / 1000).replace('.', ',');
@@ -9610,9 +9611,9 @@
         const cls = gap == null || tg == null ? '' : gap <= tg ? 'pk-ok' : gap <= tg * 1.5 ? 'pk-mid' : 'pk-bad';
         const open = pkOpen.has(x.pl + x.at);
         const isS = x.codes === 1, per = isS ? (N.extraSingle != null ? N.extraSingle : 0.1) : N.extra, mb = N.multi != null ? N.multi : 2;
-        const raw = isS ? N.first + per * (x.units - 1) : mb + per * Math.max(0, x.units - 2);
+        const raw = isS ? N.first + per * (x.units - 1) : mb + per * x.units;
         const bd = x.kind === 'err' ? 'shipment error: half the points of this picklist (the packer could not close it)'
-          : `${isS ? `single (1 kind): ${n2(N.first)} + ${n2(per)} × ${x.units - 1} extra` : `multi: ${n2(mb)} for the first 2 + ${n2(per)} × ${Math.max(0, x.units - 2)} extra`} = ${n2(raw)}${raw > N.max ? ` → max ${n2(N.max)}` : ''}${x.x && x.x !== 1 ? ` × ${n2(x.x)} (shop bonus)` : ''} = <b>${n2(x.pts)}</b>`;
+          : `${isS ? `single (1 kind): ${n2(N.first)} + ${n2(per)} × ${x.units - 1} extra` : `multi: ${n2(mb)} + ${n2(per)} × ${x.units} products`} = ${n2(raw)}${N.max && raw > N.max ? ` → max ${n2(N.max)}` : ''}${x.x && x.x !== 1 ? ` × ${n2(x.x)} (shop bonus)` : ''} = <b>${n2(x.pts)}</b>`;
         return `<tr class="${cls}"><td>${escHtml(String(x.at || '').slice(11, 16))}</td><td><a href="/picklists/${escHtml(x.pl)}" target="_blank">${escHtml(x.nr || x.pl)}</a></td>
           <td>${x.kind === 'err' ? '<i>shipment error</i>' : `${x.units} <small>${x.codes} kind${x.codes === 1 ? '' : 's'}</small>`}</td>
           <td>${mmssL(gap)}</td><td>${mmssL(tg)}</td><td><b>${n2(x.pts)}</b>${x.x && x.x !== 1 ? ' <small>×' + n2(x.x) + '</small>' : ''}</td>
@@ -9632,7 +9633,7 @@
         ${list.length ? list.map((r) => `<div class="lb-row t-${r.tier}${r.id === ME_ID ? ' me' : ''}${isOwner() && URL_ ? ' click" data-pk="' + escHtml(r.id) + '" title="Click: every picklist they closed in the last 15 min' : ''}"><span class="r">${r.king ? '👑' : '#' + r.rank}</span>
           <span class="nm">${nm(r)}${r.badges ? `<i class="lb-bd">${escHtml(r.badges)}</i>` : ''}<small>${r.n} closed · ${r.units != null ? `${int(r.units)} products` : `${r.multis} multi · ${r.singles} single`}${r.king && r.kingMin != null ? ` · king ${r.kingMin} min` : ''}</small></span>
           <span class="v">${fmt(r.points)}<small>pts</small></span></div>`).join('') : `<div class="lb-empty">Nobody closed a picklist in the last ${mins} min</div>`}
-        <div class="lb-legend"><span class="t-blue"><i></i>63+</span><span class="t-dgreen"><i></i>55+</span><span class="t-green"><i></i>40+</span><span class="t-orange"><i></i>32+</span><span class="t-red"><i></i>less</span><span>👑 king = #1 with 21+ · +20 coins a minute</span></div>`;
+        <div class="lb-legend"><span class="t-blue"><i></i>69+</span><span class="t-dgreen"><i></i>60+</span><span class="t-green"><i></i>44+</span><span class="t-orange"><i></i>35+</span><span class="t-red"><i></i>less</span><span>👑 king = #1 with 21+ · +20 coins a minute</span></div>`;
     }
     function pickHtml() {
       const all = picksIn((picks && picks.list) || [], viewWh());
