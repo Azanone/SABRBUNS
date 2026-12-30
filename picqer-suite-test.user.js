@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.42
+// @version      4.43
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -885,11 +885,15 @@
     // only real shipment errors: red alert with .alert__container (like the original logger)
     // AND the text is about shipping. Works also when the error shows right after a page refresh.
     const SHIP_WORDS = /zending|verzend|shipment|label|sendcloud|postnl|dhl|dpd|gls|ups|carrier|vervoerder|parcel|pakket|adres|address|postcode|zipcode|city|plaats|receiver|validation/i;
+    // the page alert (.alert__container) AND the red box inside the "Zending maken" popup (no .alert__container there)
+    let lastBox = null;
     function findError(root) {
-      for (const box of root.querySelectorAll('.alert.alert-danger .alert__container')) {
-        if (!visible(box.closest('.alert'))) continue;
-        const msg = norm(box.textContent);
-        if (msg && SHIP_WORDS.test(msg)) return msg;
+      for (const box of root.querySelectorAll('.alert.alert-danger .alert__container, .alert-danger, .modal .alert, dialog .alert, [role="dialog"] .alert')) {
+        const al = box.closest('.alert, .alert-danger') || box;
+        if (!visible(al)) continue;
+        const c = box.matches('.alert__container') ? box : box.querySelector('.alert__container') || box;
+        const msg = norm(c.textContent).replace(/\s*(Print internal label|Interne? label printen|Pauzeer)\s*$/i, '').trim();
+        if (msg && SHIP_WORDS.test(msg)) { lastBox = al; return msg; }
       }
       return null;
     }
@@ -991,9 +995,12 @@
         for (const p of low) await supa('update_order_product_price', { orderId: idorder, idorder_product: p.idorder_product, price: 1, environment: 'production' });
         console.log('[pricefix]', { picklist: id, order: idorder, fixed: low.map((p) => p.productcode) });
         // try the shipment again (same button the packer would press)
-        const btn = mode === 'single'
+        // the "Zending maken" button of the popup the error is in, else the one on the page
+        const pop = lastBox && lastBox.closest('.modal, dialog, [role="dialog"], #singles-picklist-dialogue');
+        const byText = (root) => root && [...root.querySelectorAll('button, a.btn, input[type=submit]')].find((b) => visible(b) && /zending maken|create shipment/i.test(b.textContent || b.value || ''));
+        const btn = byText(pop) || (mode === 'single'
           ? document.querySelector('#singles-picklist-dialogue .create-shipment-button, #singles-picklist-dialogue [class*="create-shipment"]')
-          : document.querySelector('.create-shipment-button');
+          : document.querySelector('.create-shipment-button'));
         fixBox(`✅ Order gefixt · ${low.length} product${low.length === 1 ? '' : 'en'} op prijs 1 (${escHtml(low.map((p) => p.productcode).join(', '))})<div style="font-weight:500;font-size:13px;margin-top:4px">${btn ? 'zending wordt opnieuw gemaakt…' : 'maak de zending opnieuw'}</div>`, 'ok');
         if (btn) setTimeout(() => btn.click(), 800);
         return true;
@@ -2334,6 +2341,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.43', d: '31 Dec 2026', n: ['🐛 Shipment errors are now also seen inside the Zending maken popup (price fixer + handler), and the fixer presses that popup button again'] },
     { v: '4.42', d: '31 Dec 2026', n: ['🏷️ Shipment error handler prints no internal label for errors the suite fixes itself (address / city too long)'] },
     { v: '4.41', d: '31 Dec 2026', n: ['💶 Price fixer also on "Item values are required to be greater than zero for customs declaration"'] },
     { v: '4.40', d: '31 Dec 2026', n: ['💶 Sendcloud "Items value must be higher than 0.02": the order gets fixed by itself (products with price 0 → price 1), a big message shows it, no internal label, and the shipment is made again'] },
