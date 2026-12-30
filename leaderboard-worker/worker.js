@@ -913,6 +913,20 @@ export default {
         return json(await game(env).autoOp(b));
       }
       if (url.pathname === '/bmade' && req.method === 'POST') { const b = await req.json().catch(() => ({})); if (!/^\d+$/.test(String(b.id || '')) || !/^\d+$/.test(String(b.by || ''))) return json({ err: 'id + by needed' }, 400); return json(await game(env).btReport(String(b.id), String(b.by), String(b.how || 'made'))); }
+      // price fixer (Sendcloud "Items value must be higher than 0.02"): passes 2 Supabase functions through, nothing else.
+      // Key = Cloudflare secret SUPA_KEY (if the functions want one). The worker itself doesn't call Picqer for this.
+      if (url.pathname === '/supa' && req.method === 'POST') {
+        const b = await req.json().catch(() => ({}));
+        const fn = String(b.fn || '');
+        if (!['get_order_products', 'update_order_product_price'].includes(fn)) return json({ ok: false, err: 'fn?' }, 400);
+        const key = String(env.SUPA_KEY || '').trim();
+        const h = { 'Content-Type': 'application/json' };
+        if (key) { h.apikey = key; h.Authorization = `Bearer ${key}`; }
+        const r = await fetch(`https://msyytopejdfoqavzspot.supabase.co/functions/v1/${fn}`, { method: 'POST', headers: h, body: JSON.stringify(b.body || {}) });
+        const txt = await r.text();
+        let data = null; try { data = JSON.parse(txt); } catch (_) { data = { raw: txt.slice(0, 300) }; }
+        return json({ ok: r.ok, status: r.status, data }, r.ok ? 200 : 502);
+      }
       if (url.pathname === '/err' && req.method === 'POST') {
         const b = await req.json().catch(() => ({}));
         if (!/^\d+$/.test(String(b.id || '')) || !/^\d+$/.test(String(b.picklist || ''))) return json({ err: 'id and picklist needed' }, 400);
