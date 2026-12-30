@@ -39,7 +39,8 @@ window.PQ_TEAMS = {
         36789, // Denis Tuchiu
         18091, // Jacob Teffra
         37110, // Tobias Vaartmans
-        42037 // Dardan Ujkani
+        42037, // Dardan Ujkani
+        37420 // Essay Zeru
       ]
     },
     {
@@ -62,8 +63,7 @@ window.PQ_TEAMS = {
       "allow": ["comboAlert", "replenish", "batchOpt", "zap", "dayson", "unpick", "leaderboard", "bulkSingles", "skins"],
       "users": [
         34266, // Ruben Groeneweg
-        36791, // Luke De Rover
-        37420 // Essay Zeru
+        36791 // Luke De Rover
       ]
     }
   ],
