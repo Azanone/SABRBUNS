@@ -11,7 +11,7 @@
 //   PROXIES      text    user ids that never count, comma separated (optional)
 //   ADMIN_KEY    secret  lets POST /admin/grant {id, coins} with header X-Admin-Key add or take coins (optional)
 import { DurableObject } from 'cloudflare:workers';
-import { SKINS, newState, tick, profile, buy, equip, paint, grant, totals, crate, pickTick, pickBoard, chart, openDrop, useItem, tradeOp, tradesFor, buyPass, adminOp, OWNER, shiftReport, reportWhs, fxOp, dailyLogin, errPoints, friendOp, chatSend, chatRead, pairKey, liveDue, liveTick, liveBoard, unboundList, LIVE_ACTIVE_MIN, annFor, annSeen, SHOP_X, PTS_FIRST, PTS_EXTRA, PTS_EXTRA_SINGLE, PTS_MAX } from './game.js';
+import { SKINS, newState, tick, profile, buy, equip, paint, grant, totals, crate, pickTick, pickBoard, chart, openDrop, useItem, tradeOp, tradesFor, buyPass, adminOp, OWNER, shiftReport, reportWhs, fxOp, dailyLogin, errPoints, friendOp, chatSend, chatRead, pairKey, liveDue, liveTick, liveBoard, unboundList, LIVE_ACTIVE_MIN, annFor, annSeen, SHOP_X, PTS_FIRST, PTS_EXTRA, PTS_EXTRA_SINGLE, PTS_MAX, PTS_MULTI } from './game.js';
 import { newStudy, studyTick, studyView, studyActive } from './study.js';
 
 const ams = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Amsterdam', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
@@ -195,7 +195,7 @@ export class Game extends DurableObject {
     const key = Object.keys(P.by).find((k) => k === `${wh}|${id}`) || Object.keys(P.by).find((k) => k.endsWith(`|${id}`));
     const rows = (key && P.by[key]) || [];
     return { at: P.at, id: String(id), wh: key ? key.split('|')[0] : String(wh), secPerPt: P.spp ? P.spp[key ? key.split('|')[0] : wh] || null : null,
-      norm: { first: PTS_FIRST, extra: PTS_EXTRA, extraSingle: PTS_EXTRA_SINGLE, max: PTS_MAX }, rows: rows.map(([pl, nr, at, units, codes, x, pts, kind]) => ({ pl, nr, at, units, codes, x, pts, kind })) };
+      norm: { first: PTS_FIRST, extra: PTS_EXTRA, extraSingle: PTS_EXTRA_SINGLE, multi: PTS_MULTI, max: PTS_MAX }, rows: rows.map(([pl, nr, at, units, codes, x, pts, kind]) => ({ pl, nr, at, units, codes, x, pts, kind })) };
   }
   async boardAll() {
     const st = await this.load(), b = st.board;
