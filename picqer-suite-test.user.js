@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.39
+// @version      4.40
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -959,10 +959,63 @@
       setTimeout(() => t.remove(), 6000);
     }
 
+    // ---- Sendcloud "Items value must be higher than 0.02": products with price 0 → price 1 (via the worker → Supabase), then try again
+    const PRICE_ERR = /items value must be higher than 0[.,]02/i;
+    const fixing = new Set();
+    function fixBox(txt, kind) {
+      let b = document.getElementById('pq-pricefix');
+      if (!b) { b = document.createElement('div'); b.id = 'pq-pricefix'; document.body.appendChild(b); }
+      const col = kind === 'ok' ? '#16a34a' : kind === 'bad' ? '#dc2626' : '#2563eb';
+      b.style.cssText = `position:fixed;top:72px;left:50%;transform:translateX(-50%);z-index:100004;background:#fff;border:2px solid ${col};border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:12px 18px;font:600 15px system-ui,sans-serif;color:#0f172a;max-width:520px;text-align:center`;
+      b.innerHTML = txt;
+      if (kind) setTimeout(() => b.remove(), kind === 'ok' ? 6000 : 12000);
+    }
+    async function supa(fn, body) {
+      const u = String((CFG.leaderboard && CFG.leaderboard.url) || '').trim().replace(/\/+$/, '');
+      if (!u) throw new Error('no worker url');
+      const r = await fetch(`${u}/supa`, { method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fn, body }) });
+      const j = await r.json().catch(() => null);
+      if (!j || !j.ok) throw new Error(`${fn} ${(j && j.status) || r.status}${j && j.data && (j.data.error || j.data.message || j.data.raw) ? ': ' + String(j.data.error || j.data.message || j.data.raw).slice(0, 120) : ''}`);
+      return j.data;
+    }
+    async function priceFix({ id, ref, mode }) {
+      if (fixing.has(id)) return true;
+      fixing.add(id);
+      fixBox(`⏳ Order wordt gefixt · ${escHtml(ref || '#' + id)}<div style="font-weight:500;font-size:13px;margin-top:4px">producten met prijs 0 krijgen prijs 1 · even wachten, niks printen</div>`);
+      try {
+        const d = await supa('get_order_products', { picklistId: +id, environment: 'production' });
+        const idorder = d && d.idorder;
+        const low = ((d && d.products) || []).filter((p) => (+p.price || 0) <= 0.02 && (+p.amount || 0) - (+p.amount_cancelled || 0) > 0);
+        if (!idorder) throw new Error('no order found');
+        if (!low.length) throw new Error('no product with price 0 found');
+        for (const p of low) await supa('update_order_product_price', { orderId: idorder, idorder_product: p.idorder_product, price: 1, environment: 'production' });
+        console.log('[pricefix]', { picklist: id, order: idorder, fixed: low.map((p) => p.productcode) });
+        // try the shipment again (same button the packer would press)
+        const btn = mode === 'single'
+          ? document.querySelector('#singles-picklist-dialogue .create-shipment-button, #singles-picklist-dialogue [class*="create-shipment"]')
+          : document.querySelector('.create-shipment-button');
+        fixBox(`✅ Order gefixt · ${low.length} product${low.length === 1 ? '' : 'en'} op prijs 1 (${escHtml(low.map((p) => p.productcode).join(', '))})<div style="font-weight:500;font-size:13px;margin-top:4px">${btn ? 'zending wordt opnieuw gemaakt…' : 'maak de zending opnieuw'}</div>`, 'ok');
+        if (btn) setTimeout(() => btn.click(), 800);
+        return true;
+      } catch (e) {
+        console.warn('[pricefix]', e);
+        fixBox(`⚠️ Order fixen lukte niet · ${escHtml(ref || '#' + id)}<div style="font-weight:500;font-size:13px;margin-top:4px">${escHtml(e.message)} · gewone verzendfout-afhandeling</div>`, 'bad');
+        return false;
+      } finally {
+        setTimeout(() => fixing.delete(id), 60000); // the same picklist can be fixed again after a minute
+      }
+    }
+
     const done = new Set();
     let busy = false;
 
     async function handle({ id, ref, mode, err }) {
+      if (PRICE_ERR.test(err) && !done.has(id + '|pricefix')) { // fix the prices first: no label, no urgent, no comment
+        done.add(id + '|pricefix');
+        busy = true;
+        try { if (await priceFix({ id, ref, mode })) { done.add(id + '|' + err); return; } }
+        finally { busy = false; }
+      }
       const key = id + '|' + err;
       if (done.has(key) || busy) return;
       done.add(key);
@@ -2277,6 +2330,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.40', d: '31 Dec 2026', n: ['💶 Sendcloud "Items value must be higher than 0.02": the order gets fixed by itself (products with price 0 → price 1), a big message shows it, no internal label, and the shipment is made again'] },
     { v: '4.39', d: '30 Dec 2026', n: ['🏆 Multis: 2 + 0,4 per product (2 products = 2,8 · 3 = 3,2), no max anymore', '🎯 Packing colors: 69+ blue · 60+ dark green · 44+ green · 35+ orange · less red'] },
     { v: '4.37', d: '29 Dec 2026', n: ['🏆 Multis: 2 points for the first 2 products, +0,4 per product after that (singles stay 1,334 +0,1 per extra piece)'] },
     { v: '4.36', d: '29 Dec 2026', n: ['🎯 Packing colors: 63+ blue · 55+ dark green · 40+ green · 32+ orange · less red'] },
