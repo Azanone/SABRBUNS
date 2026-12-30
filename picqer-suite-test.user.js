@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.41
+// @version      4.42
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -1010,6 +1010,7 @@
     let busy = false;
 
     async function handle({ id, ref, mode, err }) {
+      console.log('[shiperr] seen', { id, mode, err, price: PRICE_ERR.test(err) });
       if (PRICE_ERR.test(err) && !done.has(id + '|pricefix')) { // fix the prices first: no label, no urgent, no comment
         done.add(id + '|pricefix');
         busy = true;
@@ -1028,7 +1029,10 @@
         const res = [];
         if (C.urgent) await step('urgent', () => post('/picklists/make-urgent', { idpicklists: [pid] }), res);
         if (C.unlink) await step('uit batch', () => post('/picklists/batches/unlink', { idpicklist: pid, idpicklists: [pid] }), res);
-        if (C.label && isNew) await step('label', () => printLabel(pid, err), res);
+        // an error the suite fixes itself (address / city too long → address fixer) gets no internal label
+        const fixable = use('addrFix') && (/receiver's address line exceeds the \d+-character limit/i.test(err) || /validation_error \(city\): Ensure this value has at most \d+ characters/i.test(err));
+        if (C.label && isNew && !fixable) await step('label', () => printLabel(pid, err), res);
+        else if (C.label && isNew && fixable) res.push('geen label (wordt gefixt)');
         if (C.assign) await step('toegewezen', () => post(`/api/v1/picklists/${pid}/assign`, { iduser: +C.assignTo }), res);
 
         if (C.comment && isNew) {
@@ -2330,6 +2334,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.42', d: '31 Dec 2026', n: ['🏷️ Shipment error handler prints no internal label for errors the suite fixes itself (address / city too long)'] },
     { v: '4.41', d: '31 Dec 2026', n: ['💶 Price fixer also on "Item values are required to be greater than zero for customs declaration"'] },
     { v: '4.40', d: '31 Dec 2026', n: ['💶 Sendcloud "Items value must be higher than 0.02": the order gets fixed by itself (products with price 0 → price 1), a big message shows it, no internal label, and the shipment is made again'] },
     { v: '4.39', d: '30 Dec 2026', n: ['🏆 Multis: 2 + 0,4 per product (2 products = 2,8 · 3 = 3,2), no max anymore', '🎯 Packing colors: 69+ blue · 60+ dark green · 44+ green · 35+ orange · less red'] },
