@@ -483,6 +483,19 @@ export class Game extends DurableObject {
   // auto batch, shared over all PCs: on / off + which PC runs it (beat every 30 s) + who it gives batches to.
   // The batches themselves are made by that PC with its own Picqer login; the worker only keeps the state.
   // last pick per person (the live loop sees it within 15 s): auto batch uses it for who is really picking
+  // price fixer lock: only products the worker itself just looked up (price ≤ 0.02) may be set, and only to 1, within 5 min
+  async supaAllow(idorder, ids) {
+    const m = (await this.ctx.storage.get('supaOk')) || {}, now = Date.now();
+    for (const k of Object.keys(m)) if (now - m[k] > 300000) delete m[k];
+    for (const id of ids) m[`${idorder}|${id}`] = now;
+    await this.ctx.storage.put('supaOk', m);
+  }
+  async supaUse(idorder, id) {
+    const m = (await this.ctx.storage.get('supaOk')) || {}, k = `${idorder}|${id}`;
+    const ok = m[k] && Date.now() - m[k] <= 300000;
+    if (ok) { delete m[k]; await this.ctx.storage.put('supaOk', m); }
+    return !!ok;
+  }
   async lastPick() { const L = await this.ctx.storage.get('live'); return { now: Date.now(), last: (L && L.last) || {} }; }
   async autoGet() { const s = (await this.ctx.storage.get('auto')) || { on: false }; return { ...s, now: Date.now() }; }
   async autoOp(b) {
@@ -921,10 +934,19 @@ export default {
         if (!['get_order_products', 'update_order_product_price'].includes(fn)) return json({ ok: false, err: 'fn?' }, 400);
         const key = String(env.SUPA_KEY || '').trim();
         const h = { 'Content-Type': 'application/json' };
+        const body = b.body || {};
+        if (fn === 'update_order_product_price') {
+          if (+body.price !== 1 || !(await game(env).supaUse(String(body.orderId), String(body.idorder_product)))) return json({ ok: false, status: 403, data: { error: 'not allowed: only price 1, for a product with price 0 that was just looked up' } }, 403);
+          b.body = { orderId: +body.orderId, idorder_product: +body.idorder_product, price: 1, environment: 'production' };
+        } else b.body = { picklistId: +body.picklistId, environment: 'production' };
         if (key) { h.apikey = key; h.Authorization = `Bearer ${key}`; }
         const r = await fetch(`https://msyytopejdfoqavzspot.supabase.co/functions/v1/${fn}`, { method: 'POST', headers: h, body: JSON.stringify(b.body || {}) });
         const txt = await r.text();
         let data = null; try { data = JSON.parse(txt); } catch (_) { data = { raw: txt.slice(0, 300) }; }
+        if (r.ok && fn === 'get_order_products' && data && data.idorder) {
+          const low = (data.products || []).filter((p) => (+p.price || 0) <= 0.02).map((p) => String(p.idorder_product));
+          if (low.length) await game(env).supaAllow(String(data.idorder), low);
+        }
         return json({ ok: r.ok, status: r.status, data }, r.ok ? 200 : 502);
       }
       if (url.pathname === '/err' && req.method === 'POST') {
