@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.44
+// @version      4.45
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -285,6 +285,7 @@
       { k: 'beep', label: 'Beep', type: 'bool', def: true },
     ]},
     { id: 'shipErr', title: 'Shipment error handler', hint: 'multi page + singles dialog', fields: [
+      { k: 'anim', label: 'Animation when an error gets fixed', type: 'sel', opts: [['line', 'Line clear'], ['slot', 'Slot machine']], def: 'line' },
       { k: 'comment', label: 'Write error in comments', type: 'bool', def: true },
       { k: 'urgent', label: 'Make urgent', type: 'bool', def: true },
       { k: 'unlink', label: 'Remove from batch', type: 'bool', def: true },
@@ -966,13 +967,58 @@
     // ---- Sendcloud "Items value must be higher than 0.02": products with price 0 → price 1 (via the worker → Supabase), then try again
     const PRICE_ERR = /items value must be higher than 0[.,]02|item values are required to be greater than zero/i;
     const fixing = new Set();
-    function fixBox(txt, kind) {
-      let b = document.getElementById('pq-pricefix');
-      if (!b) { b = document.createElement('div'); b.id = 'pq-pricefix'; document.body.appendChild(b); }
-      const col = kind === 'ok' ? '#16a34a' : kind === 'bad' ? '#dc2626' : '#2563eb';
-      b.style.cssText = `position:fixed;top:72px;left:50%;transform:translateX(-50%);z-index:100004;background:#fff;border:2px solid ${col};border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:12px 18px;font:600 15px system-ui,sans-serif;color:#0f172a;max-width:520px;text-align:center`;
-      b.innerHTML = txt;
-      if (kind) setTimeout(() => b.remove(), kind === 'ok' ? 6000 : 12000);
+    // ---- the fix animation, for every error the suite fixes itself: one block / reel per step ----
+    //  Line clear (default): red blocks turn green per step, the line clears at the end. Slot machine: a reel per step lands on ✓, jackpot.
+    function fixAnim(title) {
+      addStyle('pq-fx-style', `
+        #pq-fx{position:fixed;top:72px;left:50%;transform:translateX(-50%);z-index:100004;background:#fff;border:2px solid #2563eb;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.22);padding:14px 20px;font:600 15px system-ui,sans-serif;color:#0f172a;min-width:340px;max-width:560px;text-align:center}
+        #pq-fx.ok{border-color:#16a34a} #pq-fx.bad{border-color:#dc2626}
+        #pq-fx .row{display:flex;gap:6px;justify-content:center;margin:10px 0 6px;min-height:30px;flex-wrap:wrap}
+        #pq-fx .blk{width:26px;height:26px;border-radius:5px;background:#f87171;transition:background .3s,transform .35s,opacity .35s}
+        #pq-fx .blk.ok{background:#4ade80} #pq-fx .blk.gone{transform:scale(0);opacity:0}
+        #pq-fx .reel{width:46px;height:46px;border-radius:9px;border:1px solid #cbd5e1;background:#f8fafc;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800}
+        #pq-fx .reel.ok{color:#16a34a;border-color:#86efac;background:#f0fdf4}
+        #pq-fx .st{font-weight:500;font-size:13px;color:#475569} #pq-fx .big{font-size:20px;font-weight:900;letter-spacing:.06em;animation:pqfxpop .4s ease-out}
+        #pq-fx.ok .big{color:#16a34a} #pq-fx.bad .big{color:#dc2626}
+        @keyframes pqfxpop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+        @media (prefers-reduced-motion:reduce){#pq-fx *{animation:none!important;transition:none!important}}`);
+      document.getElementById('pq-fx')?.remove();
+      const slot = C.anim === 'slot';
+      const b = document.createElement('div'); b.id = 'pq-fx';
+      b.innerHTML = `<div>${escHtml(title)}</div><div class="row"></div><div class="st">even wachten, niks printen…</div>`;
+      document.body.appendChild(b);
+      const row = b.querySelector('.row'), st = b.querySelector('.st');
+      const SYM = ['€', '7', '★', '?', '!', '#'];
+      let cur = null, timer = null;
+      const finishCur = () => {
+        if (!cur) return;
+        clearInterval(timer); timer = null;
+        cur.classList.add('ok'); if (slot) cur.textContent = '✓';
+        cur = null;
+      };
+      return {
+        step(label) { // a new step starts (the one before is done)
+          finishCur();
+          cur = document.createElement('div'); cur.className = slot ? 'reel' : 'blk'; row.appendChild(cur);
+          if (slot) { let i = 0; const el = cur; timer = setInterval(() => { el.textContent = SYM[i++ % SYM.length]; }, 70); }
+          st.textContent = label;
+        },
+        done(msg, sub) {
+          finishCur();
+          b.className = 'ok';
+          const end = () => { b.innerHTML = `<div class="big">${slot ? 'JACKPOT' : 'LINE CLEAR'}</div><div>${escHtml(msg)}</div>${sub ? `<div class="st">${escHtml(sub)}</div>` : ''}`; setTimeout(() => b.remove(), 6000); };
+          if (slot) setTimeout(end, 350);
+          else { setTimeout(() => row.querySelectorAll('.blk').forEach((x) => x.classList.add('gone')), 250); setTimeout(end, 650); }
+        },
+        fail(msg) {
+          clearInterval(timer);
+          if (cur) { cur.style.background = slot ? '' : '#dc2626'; if (slot) cur.textContent = '✗'; }
+          b.className = 'bad';
+          b.insertAdjacentHTML('afterbegin', '<div class="big">GAME OVER</div>');
+          st.textContent = msg;
+          setTimeout(() => b.remove(), 12000);
+        },
+      };
     }
     async function supa(fn, body) {
       const u = String((CFG.leaderboard && CFG.leaderboard.url) || '').trim().replace(/\/+$/, '');
@@ -985,14 +1031,15 @@
     async function priceFix({ id, ref, mode }) {
       if (fixing.has(id)) return true;
       fixing.add(id);
-      fixBox(`⏳ Order wordt gefixt · ${escHtml(ref || '#' + id)}<div style="font-weight:500;font-size:13px;margin-top:4px">producten met prijs 0 krijgen prijs 1 · even wachten, niks printen</div>`);
+      const fx = fixAnim(`Order wordt gefixt · ${ref || '#' + id}`);
       try {
+        fx.step('order ophalen…');
         const d = await supa('get_order_products', { picklistId: +id, environment: 'production' });
         const idorder = d && d.idorder;
         const low = ((d && d.products) || []).filter((p) => (+p.price || 0) <= 0.02 && (+p.amount || 0) - (+p.amount_cancelled || 0) > 0);
         if (!idorder) throw new Error('no order found');
         if (!low.length) throw new Error('no product with price 0 found');
-        for (const p of low) await supa('update_order_product_price', { orderId: idorder, idorder_product: p.idorder_product, price: 1, environment: 'production' });
+        for (const p of low) { fx.step(`${p.productcode || p.name} → €1`); await supa('update_order_product_price', { orderId: idorder, idorder_product: p.idorder_product, price: 1, environment: 'production' }); }
         console.log('[pricefix]', { picklist: id, order: idorder, fixed: low.map((p) => p.productcode) });
         // try the shipment again (same button the packer would press)
         // the "Zending maken" button of the popup the error is in, else the one on the page
@@ -1001,12 +1048,13 @@
         // = the popup's own submit (the button with the .creating-shipment-spinner in it). Never the page's button, that opens a 2nd popup
         const subm = (root) => root && [...root.querySelectorAll('.creating-shipment-spinner')].map((sp) => sp.closest('button, a.btn, input[type=submit]')).find((b) => b && visible(b));
         const btn = subm(pop) || subm(document) || byText(pop);
-        fixBox(`✅ Order gefixt · ${low.length} product${low.length === 1 ? '' : 'en'} op prijs 1 (${escHtml(low.map((p) => p.productcode).join(', '))})<div style="font-weight:500;font-size:13px;margin-top:4px">${btn ? 'zending wordt opnieuw gemaakt…' : 'maak de zending opnieuw'}</div>`, 'ok');
-        if (btn) setTimeout(() => btn.click(), 800);
+        fx.step('zending klaarzetten…');
+        fx.done(`Order gefixt · ${low.length} product${low.length === 1 ? '' : 'en'} op €1`, btn ? 'zending wordt opnieuw gemaakt…' : 'maak de zending opnieuw');
+        if (btn) setTimeout(() => btn.click(), 1300);
         return true;
       } catch (e) {
         console.warn('[pricefix]', e);
-        fixBox(`⚠️ Order fixen lukte niet · ${escHtml(ref || '#' + id)}<div style="font-weight:500;font-size:13px;margin-top:4px">${escHtml(e.message)} · gewone verzendfout-afhandeling</div>`, 'bad');
+        fx.fail(`${e.message} · gewone verzendfout-afhandeling`);
         return false;
       } finally {
         setTimeout(() => fixing.delete(id), 60000); // the same picklist can be fixed again after a minute
@@ -2341,6 +2389,7 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
+    { v: '4.45', d: '31 Dec 2026', n: ['🧱 Fix animation: Line clear (default) or Slot machine, choose it in Shift+8 → Shipment error handler', '⚙️ Everyone can open Shift+8 and sees only the tools their team has'] },
     { v: '4.44', d: '31 Dec 2026', n: ['🐛 Price fixer presses the Zending maken button inside the popup (no 2nd popup anymore)'] },
     { v: '4.43', d: '31 Dec 2026', n: ['🐛 Shipment errors are now also seen inside the Zending maken popup (price fixer + handler), and the fixer presses that popup button again'] },
     { v: '4.42', d: '31 Dec 2026', n: ['🏷️ Shipment error handler prints no internal label for errors the suite fixes itself (address / city too long)'] },
@@ -10520,6 +10569,7 @@
       const a = `data-m="${sec(m)}" data-k="${f.k}" data-t="${f.type}"`;
       if (f.type === 'bool') return `<div class="pqs-f"><label>${escHtml(f.label)}${helpBtn(f.help)}</label>${sw(v, a)}</div>`;
       if (f.type === 'num') return `<div class="pqs-f"><label>${escHtml(f.label)}</label><input type="number" value="${escHtml(v)}" ${a}></div>`;
+      if (f.type === 'sel') return `<div class="pqs-f"><label>${escHtml(f.label)}</label><select ${a} style="padding:5px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:13px">${(f.opts || []).map(([val, txt]) => `<option value="${escHtml(val)}"${String(v) === String(val) ? ' selected' : ''}>${escHtml(txt)}</option>`).join('')}</select></div>`;
       const val = f.type === 'list' ? (v || []).join(', ') : v;
       return `<div class="pqs-f"><label>${escHtml(f.label)}</label><input type="text" value="${escHtml(val)}" ${a}></div>`;
     };
@@ -10542,9 +10592,11 @@
     };
     // Shift+8 · Tools: everything without its own ⚙, then the ones with a ⚙ (only on/off)
     const toolsHtml = () => {
-      const plain = SCHEMA.filter((m) => !OWN_GEAR[m.id]), own = SCHEMA.filter((m) => OWN_GEAR[m.id] && !m.always);
+      const mine = SCHEMA.filter((m) => can(m.id) || (m.cfgId && can(m.cfgId))); // only what your team has
+      const plain = mine.filter((m) => !OWN_GEAR[m.id]), own = mine.filter((m) => OWN_GEAR[m.id] && !m.always);
+      if (!plain.length && !own.length) return `<div class="pqs-note" style="margin:14px 18px">Your team (${escHtml(teamName())}) has no tools with settings.</div>`;
       return plain.map((m) => modHtml(m)).join('') +
-        `<div class="pqs-sec">Settings in the tool itself (⚙)</div>` + own.map((m) => modHtml(m, { gear: OWN_GEAR[m.id] })).join('');
+        (own.length ? `<div class="pqs-sec">Settings in the tool itself (⚙)</div>` + own.map((m) => modHtml(m, { gear: OWN_GEAR[m.id] })).join('') : '');
     };
     // read the inputs of a card into the saved settings (only the modules in it) and reload
     function saveFrom(root) {
@@ -10837,8 +10889,9 @@
       const ov = document.createElement('div');
       ov.id = 'pqs-ov';
       // settings = tools + teams + colors · colors only = just the colors tab
-      const full = can('settings');
-      const tabs = full ? (isOwner() ? ['tools', 'teams', 'colors'] : ['tools', 'colors']) : ['colors'];
+      // everyone opens it · Tools = only the tools your team has · Colors with the colors right · Teams = owner
+      const full = true;
+      const tabs = ['tools', ...(isOwner() ? ['teams'] : []), ...(can('settings') || can('colors') ? ['colors'] : [])];
       const first = tabs[0];
       const label = { tools: '🧰 Tools', teams: '👥 Teams', colors: '🎨 Colors' };
       const hide = (t) => (t === first ? '' : ' style="display:none"');
@@ -10855,7 +10908,7 @@
         ${isOwner() ? `<div class="ft" data-foot="teams"${hide('teams')}><span>Teams come from teams.js on GitHub</span>
           <div><button class="pqs-b" data-x="tstart">Start over</button><button class="pqs-b" data-x="tcopy">Copy config</button><button class="pqs-b p" data-x="tgh">Save to GitHub</button></div></div>` : ''}` : ''}
         <div class="ft" data-foot="colors"${hide('colors')}><span>This PC's colors win over colors.js</span>
-          <div><button class="pqs-b" data-x="cclear">Clear this PC</button>${full ? '<button class="pqs-b" data-x="ccopy">Copy colors.js</button><button class="pqs-b p" data-x="cgh">Save to GitHub</button>' : ''}</div></div>
+          <div><button class="pqs-b" data-x="cclear">Clear this PC</button>${can('settings') ? '<button class="pqs-b" data-x="ccopy">Copy colors.js</button><button class="pqs-b p" data-x="cgh">Save to GitHub</button>' : ''}</div></div>
       </div>`;
       const cPane = ov.querySelector('[data-pane="colors"]');
       if (first === 'colors') renderColors(cPane);
@@ -11059,7 +11112,6 @@
       if ((e.shiftKey && e.code === 'Digit8') || e.key === '*') {
         loneKey(e, () => {
           if (document.getElementById('pqs-ov')) return;
-          if (!can('settings') && !can('colors')) { toast(`No access · team ${teamName()} · ${ME.name || 'unknown'}${ME.id ? ' #' + ME.id : ''}`); return; }
           open();
         });
       }
