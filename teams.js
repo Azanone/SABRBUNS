@@ -40,7 +40,8 @@ window.PQ_TEAMS = {
         18091, // Jacob Teffra
         37110, // Tobias Vaartmans
         42037, // Dardan Ujkani
-        37420 // Essay Zeru
+        37420, // Essay Zeru
+        41367 // Boran Cimen
       ]
     },
     {
