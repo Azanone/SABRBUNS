@@ -1,0 +1,268 @@
+// ==UserScript==
+// @name         Picqer Zone Study (TRL)
+// @namespace    trl.picqer.zonestudy
+// @version      1.0
+// @description  Shift+Z on Picqer: reads the last ~70 batches named "Zone 2 > NL/BUI > M" / "Zone 2 > België > M" (read only) and shows how much shorter they could be: stops, aisles, picklists per batch, and a re-batch of the same picklists with fewer stops. CSV export.
+// @match        https://*.picqer.com/*
+// @run-at       document-idle
+// @grant        none
+// @updateURL    https://raw.githubusercontent.com/Azanone/SABRBUNS/main/picqer-zone-study.user.js
+// @downloadURL  https://raw.githubusercontent.com/Azanone/SABRBUNS/main/picqer-zone-study.user.js
+// ==/UserScript==
+
+(() => {
+  'use strict';
+  if (window.top !== window) return;
+
+  // ---------- what to study (gear in the panel changes it, saved on this PC) ----------
+  const LS = 'pqzs_cfg_v1';
+  const DEF = { names: 'Zone 2 > NL/BUI > M\nZone 2 > België > M', want: 70, pages: 40, gapMin: 45 };
+  const cfg = () => ({ ...DEF, ...(JSON.parse(localStorage.getItem(LS) || '{}')) });
+  const saveCfg = (c) => localStorage.setItem(LS, JSON.stringify(c));
+
+  // ---------- helpers (read only: only GET calls to Picqer) ----------
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const nl = (x, d = 0) => (x == null || !isFinite(x) ? '–' : Number(x).toLocaleString('nl-NL', { maximumFractionDigits: d, minimumFractionDigits: d }));
+  const ts = (s) => (s ? Date.parse(String(s).replace(' ', 'T')) : NaN);
+  const mmss = (sec) => { if (sec == null || !isFinite(sec)) return '–'; sec = Math.round(sec); const m = Math.floor(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}` : `${m}:${String(sec % 60).padStart(2, '0')}`; };
+  async function get(path, tries = 4) {
+    for (let i = 0; i < tries; i++) {
+      const r = await fetch(`/api/v1${path}`, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
+      if (r.status === 429) { await sleep(3000 * (i + 1)); continue; }
+      if (!r.ok) throw new Error(`${path} → ${r.status}`);
+      return r.json();
+    }
+    throw new Error(`${path} → 429 (too many calls)`);
+  }
+  const titleOf = (b) => b.title || b.display_title || b.name || b.description || '';
+  const aisleOf = (loc) => { const p = String(loc).split('.'); return p.length >= 2 ? `${p[0]}.${p[1]}` : String(loc); };
+  const locKey = (loc) => String(loc || '').trim() || '(geen locatie)';
+  const cmpLoc = (a, b) => a.localeCompare(b, 'nl', { numeric: true });
+
+  // ---------- 1. find the batches ----------
+  async function findBatches(c, log) {
+    const names = c.names.split('\n').map(norm).filter(Boolean);
+    const out = [];
+    for (let page = 0; page < c.pages && out.length < c.want; page++) {
+      const list = await get(`/picklists/batches?offset=${page * 100}`);
+      for (const b of list) {
+        const t = norm(titleOf(b));
+        if (names.some((n) => t === n || t.includes(n))) out.push(b);
+        if (out.length >= c.want) break;
+      }
+      log(`batches zoeken · pagina ${page + 1} · ${out.length} gevonden`);
+      if (list.length < 100) break;
+      await sleep(350);
+    }
+    return out;
+  }
+
+  // ---------- 2. read each batch: picklist → locations ----------
+  function analyse(b, d) {
+    const live = (d.picklists || []).filter((p) => p.status !== 'cancelled');
+    const liveIds = new Set(live.map((p) => String(p.idpicklist)));
+    const pl = new Map(); // idpicklist → { locs:Set, units }
+    const locs = new Map(); // loc → units
+    for (const pr of d.products || []) {
+      const L = locKey(pr.stock_location);
+      for (const x of pr.picklists || []) {
+        const id = String(x.idpicklist);
+        if (!liveIds.has(id)) continue;
+        const a = +x.amount || 0;
+        if (!pl.has(id)) pl.set(id, { locs: new Set(), units: 0 });
+        const P = pl.get(id); P.locs.add(L); P.units += a;
+        locs.set(L, (locs.get(L) || 0) + a);
+      }
+    }
+    const sorted = [...locs.keys()].sort(cmpLoc);
+    let switches = 0; for (let i = 1; i < sorted.length; i++) if (aisleOf(sorted[i]) !== aisleOf(sorted[i - 1])) switches++;
+    const units = [...locs.values()].reduce((a, x) => a + x, 0);
+    const created = ts(d.created_at || b.created_at), done = ts(d.completed_at || b.completed_at);
+    return {
+      id: String(b.idpicklist_batch), nr: String(d.picklist_batchid || b.picklist_batchid || b.idpicklist_batch), title: titleOf(d) || titleOf(b),
+      zone: /belgi/i.test(titleOf(d) || titleOf(b)) ? 'BE' : 'NL', status: d.status || b.status,
+      created, done, dur: isFinite(created) && isFinite(done) && done > created ? (done - created) / 1000 : null,
+      picklists: pl.size, units, skus: (d.products || []).length, stops: locs.size, aisles: new Set(sorted.map(aisleOf)).size, switches,
+      singles: [...pl.values()].filter((p) => p.locs.size === 1).length,
+      who: d.assigned_to && typeof d.assigned_to === 'object' ? d.assigned_to.full_name || d.assigned_to.name || '' : '',
+      pl, // for the re-batch
+    };
+  }
+
+  // ---------- 3. re-batch: same picklists, same batch size, fewest new stops first ----------
+  function rebatch(picklists, size) {
+    const left = new Map(picklists.map((p) => [p.id, p]));
+    const batches = [];
+    while (left.size) {
+      // seed: the picklist with the most locations (hardest to place later)
+      let seed = null; for (const p of left.values()) if (!seed || p.locs.size > seed.locs.size) seed = p;
+      const cur = new Set(seed.locs), members = [seed]; left.delete(seed.id);
+      while (members.length < size && left.size) {
+        let best = null, bestNew = Infinity, bestOv = -1;
+        for (const p of left.values()) {
+          let nw = 0, ov = 0; for (const l of p.locs) { if (cur.has(l)) ov++; else nw++; }
+          if (nw < bestNew || (nw === bestNew && ov > bestOv)) { best = p; bestNew = nw; bestOv = ov; }
+        }
+        for (const l of best.locs) cur.add(l);
+        members.push(best); left.delete(best.id);
+      }
+      const aisles = new Set([...cur].map(aisleOf));
+      batches.push({ n: members.length, stops: cur.size, aisles: aisles.size });
+    }
+    return batches;
+  }
+  // pools = batches of the same zone made close together (they could have been batched together)
+  function pools(rows, gapMin) {
+    const out = [];
+    for (const zone of ['NL', 'BE']) {
+      const z = rows.filter((r) => r.zone === zone && isFinite(r.created)).sort((a, b) => a.created - b.created);
+      let cur = [];
+      for (const r of z) {
+        if (cur.length && r.created - cur[cur.length - 1].created > gapMin * 60000) { out.push(cur); cur = []; }
+        cur.push(r);
+      }
+      if (cur.length) out.push(cur);
+    }
+    return out.map((g) => {
+      const size = Math.max(...g.map((r) => r.picklists)) || 15;
+      const all = g.flatMap((r) => [...r.pl.entries()].map(([id, p]) => ({ id, locs: p.locs })));
+      const nb = rebatch(all, size);
+      const before = g.reduce((a, r) => a + r.stops, 0), after = nb.reduce((a, x) => a + x.stops, 0);
+      const aB = g.reduce((a, r) => a + r.aisles, 0), aA = nb.reduce((a, x) => a + x.aisles, 0);
+      return { zone: g[0].zone, from: g[0].created, to: g[g.length - 1].created, batches: g.length, newBatches: nb.length, picklists: all.length, size, before, after, aB, aA, nrs: g.map((r) => r.nr) };
+    });
+  }
+
+  // ---------- panel ----------
+  const css = `
+    #pqzs{position:fixed;inset:0;z-index:2147483640;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow:auto;font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
+    #pqzs .card{background:#fff;color:#0f172a;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.3);width:1180px;max-width:100%;padding:16px 20px}
+    #pqzs h2{margin:0;font-size:18px} #pqzs h3{margin:18px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#64748b}
+    #pqzs .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap} #pqzs .sp{flex:1}
+    #pqzs button{font:600 13px system-ui,sans-serif;padding:6px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;cursor:pointer;color:inherit}
+    #pqzs button.p{background:#2563eb;border-color:#2563eb;color:#fff}
+    #pqzs .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
+    #pqzs .k{background:#f1f5f9;border-radius:8px;padding:8px 10px} #pqzs .k small{display:block;color:#64748b;font-size:11px} #pqzs .k b{font-size:17px;font-variant-numeric:tabular-nums}
+    #pqzs .k.good{background:#dcfce7} #pqzs .k.good b{color:#166534}
+    #pqzs table{width:100%;border-collapse:collapse;font-size:12px} #pqzs th{text-align:left;color:#64748b;font-weight:600;padding:5px 6px;border-bottom:1px solid #e2e8f0;cursor:pointer;white-space:nowrap}
+    #pqzs td{padding:4px 6px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums;white-space:nowrap} #pqzs td.n,#pqzs th.n{text-align:right}
+    #pqzs .mut{color:#94a3b8} #pqzs .ok{color:#15803d;font-weight:700} #pqzs .bad{color:#b91c1c;font-weight:700}
+    #pqzs .log{margin-top:10px;color:#475569} #pqzs textarea,#pqzs input{font:13px system-ui,sans-serif;border:1px solid #cbd5e1;border-radius:6px;padding:5px 8px}
+    #pqzs .tip{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:8px;padding:9px 11px;line-height:1.55;margin-top:10px}
+    #pqzs .scroll{max-height:420px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px}`;
+  let rows = [], P = [], sortK = 'created', sortD = -1, running = false;
+
+  function open() {
+    if (document.getElementById('pqzs')) return;
+    if (!document.getElementById('pqzs-css')) { const s = document.createElement('style'); s.id = 'pqzs-css'; s.textContent = css; document.head.appendChild(s); }
+    const ov = document.createElement('div'); ov.id = 'pqzs';
+    ov.innerHTML = '<div class="card"></div>';
+    ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
+    document.body.appendChild(ov);
+    render();
+  }
+  const card = () => document.querySelector('#pqzs .card');
+
+  function render(logTxt) {
+    const c = cfg(), el = card(); if (!el) return;
+    const n = rows.length;
+    const sum = (k) => rows.reduce((a, r) => a + (+r[k] || 0), 0);
+    const avg = (k) => (n ? sum(k) / n : null);
+    const before = P.reduce((a, p) => a + p.before, 0), after = P.reduce((a, p) => a + p.after, 0);
+    const aB = P.reduce((a, p) => a + p.aB, 0), aA = P.reduce((a, p) => a + p.aA, 0);
+    const saved = before ? (1 - after / before) * 100 : null;
+    const sorted = rows.slice().sort((a, b) => ((a[sortK] ?? -1) > (b[sortK] ?? -1) ? 1 : (a[sortK] ?? -1) < (b[sortK] ?? -1) ? -1 : 0) * sortD);
+    const th = (k, t, num) => `<th data-s="${k}" class="${num ? 'n' : ''}">${t}${sortK === k ? (sortD > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+    el.innerHTML = `
+      <div class="top"><h2>Zone study</h2><span class="mut">${esc(c.names.split('\n').join(' · '))} · alleen lezen</span><span class="sp"></span>
+        <button data-a="cfg">⚙</button><button data-a="csv"${n ? '' : ' disabled'}>CSV</button><button class="p" data-a="run"${running ? ' disabled' : ''}>${running ? 'Bezig…' : n ? 'Opnieuw' : `Start · ${c.want} batches`}</button><button data-a="x">✕</button></div>
+      <div class="cfg" style="display:none;margin-top:10px">
+        <div class="g"><label>Batch namen (1 per regel)<br><textarea rows="3" style="width:100%" data-c="names">${esc(c.names)}</textarea></label>
+        <label>Aantal batches<br><input type="number" data-c="want" value="${c.want}" min="5" max="500"></label>
+        <label>Samen poolen als ze binnen … min gemaakt zijn<br><input type="number" data-c="gapMin" value="${c.gapMin}" min="5" max="600"></label></div>
+        <button data-a="save" style="margin-top:8px">Opslaan</button></div>
+      <div class="log">${esc(logTxt || (n ? `${n} batches gelezen` : 'Druk op Start. Het leest batch voor batch (± 1 per sec), Picqer wordt niet aangepast.'))}</div>
+      ${n ? `
+      <h3>Gemiddeld per batch</h3><div class="g">
+        <div class="k"><small>Picklijsten</small><b>${nl(avg('picklists'), 1)}</b></div>
+        <div class="k"><small>Stuks</small><b>${nl(avg('units'), 1)}</b></div>
+        <div class="k"><small>Stops (locaties)</small><b>${nl(avg('stops'), 1)}</b></div>
+        <div class="k"><small>Gangpaden</small><b>${nl(avg('aisles'), 1)}</b></div>
+        <div class="k"><small>Stops per picklijst</small><b>${nl(sum('stops') / Math.max(1, sum('picklists')), 2)}</b></div>
+        <div class="k"><small>Stuks per stop</small><b>${nl(sum('units') / Math.max(1, sum('stops')), 2)}</b></div>
+        <div class="k"><small>Singles (1 locatie)</small><b>${nl((sum('singles') / Math.max(1, sum('picklists'))) * 100, 0)}%</b></div>
+        <div class="k"><small>Gemaakt → klaar (mediaan)</small><b>${mmss((() => { const d = rows.map((r) => r.dur).filter((x) => x != null).sort((a, b) => a - b); return d.length ? d[Math.floor(d.length / 2)] : null; })())}</b></div>
+      </div>
+      <h3>Kan het korter? Zelfde picklijsten, zelfde batchgrootte, opnieuw verdeeld</h3><div class="g">
+        <div class="k"><small>Stops nu</small><b>${nl(before)}</b></div>
+        <div class="k good"><small>Stops na herverdelen</small><b>${nl(after)}</b></div>
+        <div class="k good"><small>Minder stops</small><b>${nl(saved, 0)}%</b></div>
+        <div class="k"><small>Gangpaden nu → daarna</small><b>${nl(aB)} → ${nl(aA)}</b></div>
+      </div>
+      <div class="tip">Batches van dezelfde zone die binnen ${c.gapMin} min na elkaar gemaakt zijn, tellen als één pool: die picklijsten hadden samen verdeeld kunnen worden.
+      Per pool worden ze opnieuw in batches van dezelfde grootte gezet, elke keer de picklijst erbij die de minste nieuwe locaties toevoegt.
+      ${saved != null ? (saved >= 10 ? `<b>${nl(saved, 0)}% minder stops = het loont om deze zone slimmer te batchen</b> (bv. via Optimized batches in plaats van op volgorde).` : `Maar ${nl(saved, 0)}% winst: deze batches zijn al redelijk goed verdeeld.`) : ''}
+      BE en NL worden niet gemengd (ander vervoer).</div>
+      <h3>Per pool (${P.length})</h3><div class="scroll"><table><tr><th>Zone</th><th>Van</th><th>Tot</th><th class="n">Batches</th><th class="n">Picklijsten</th><th class="n">Grootte</th><th class="n">Stops nu</th><th class="n">Daarna</th><th class="n">Winst</th><th>Batches</th></tr>
+        ${P.map((p) => `<tr><td>${p.zone}</td><td>${new Date(p.from).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td><td>${new Date(p.to).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}</td><td class="n">${p.batches}</td><td class="n">${p.picklists}</td><td class="n">${p.size}</td><td class="n">${p.before}</td><td class="n">${p.after}</td><td class="n ${p.before && 1 - p.after / p.before >= 0.1 ? 'ok' : ''}">${p.before ? nl((1 - p.after / p.before) * 100, 0) + '%' : '–'}</td><td class="mut">${esc(p.nrs.join(', '))}</td></tr>`).join('')}</table></div>
+      <h3>Per batch (${n}) · klik op een kop om te sorteren</h3><div class="scroll"><table><tr>${th('nr', 'Batch')}${th('zone', 'Zone')}${th('created', 'Gemaakt')}${th('who', 'Wie')}${th('picklists', 'Picklijsten', 1)}${th('units', 'Stuks', 1)}${th('skus', 'SKUs', 1)}${th('stops', 'Stops', 1)}${th('aisles', 'Gangen', 1)}${th('switches', 'Wissels', 1)}${th('dur', 'Gemaakt→klaar', 1)}${th('status', 'Status')}</tr>
+        ${sorted.map((r) => `<tr><td><a href="/picklists/batches/${esc(r.id)}" target="_blank">${esc(r.nr)}</a></td><td>${r.zone}</td><td>${isFinite(r.created) ? new Date(r.created).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–'}</td><td>${esc(r.who || '')}</td><td class="n">${r.picklists}</td><td class="n">${r.units}</td><td class="n">${r.skus}</td><td class="n">${r.stops}</td><td class="n">${r.aisles}</td><td class="n">${r.switches}</td><td class="n">${mmss(r.dur)}</td><td class="mut">${esc(r.status || '')}</td></tr>`).join('')}</table></div>` : ''}`;
+  }
+
+  async function run() {
+    if (running) return;
+    running = true; rows = []; P = [];
+    const c = cfg();
+    const log = (t) => render(t);
+    try {
+      const list = await findBatches(c, log);
+      if (!list.length) { running = false; render('Geen batches gevonden met die naam. Check de naam via ⚙ (precies zoals in Picqer).'); return; }
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i];
+        try { const d = await get(`/picklists/batches/${b.idpicklist_batch}`); rows.push(analyse(b, d)); }
+        catch (e) { console.warn('[zone study]', b.idpicklist_batch, e); }
+        log(`batch ${i + 1}/${list.length} gelezen…`);
+        await sleep(900); // gentle on Picqer's rate limit
+      }
+      P = pools(rows, c.gapMin);
+      running = false;
+      render(`${rows.length} batches gelezen · ${new Date().toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}`);
+    } catch (e) {
+      running = false;
+      render(`Gestopt: ${e.message}${rows.length ? ` · ${rows.length} batches tot nu` : ''}`);
+    }
+  }
+
+  function csv() {
+    const head = ['batch', 'zone', 'gemaakt', 'wie', 'picklijsten', 'stuks', 'skus', 'stops', 'gangpaden', 'wissels', 'gemaakt_tot_klaar_sec', 'status'];
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [head.join(';'), ...rows.map((r) => [r.nr, r.zone, isFinite(r.created) ? new Date(r.created).toISOString() : '', r.who, r.picklists, r.units, r.skus, r.stops, r.aisles, r.switches, r.dur == null ? '' : Math.round(r.dur), r.status].map(q).join(';'))];
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
+    a.download = `zone-study-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+
+  document.addEventListener('click', (e) => {
+    const root = e.target.closest('#pqzs'); if (!root) return;
+    const a = e.target.closest('[data-a]')?.dataset.a, s = e.target.closest('[data-s]')?.dataset.s;
+    if (s) { if (sortK === s) sortD = -sortD; else { sortK = s; sortD = -1; } render(); return; }
+    if (a === 'x') root.remove();
+    if (a === 'run') run();
+    if (a === 'csv') csv();
+    if (a === 'cfg') { const b = root.querySelector('.cfg'); b.style.display = b.style.display === 'none' ? '' : 'none'; }
+    if (a === 'save') {
+      const c = cfg();
+      root.querySelectorAll('[data-c]').forEach((x) => { c[x.dataset.c] = x.type === 'number' ? Math.max(1, +x.value || DEF[x.dataset.c]) : x.value; });
+      saveCfg(c); render('Opgeslagen');
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') document.getElementById('pqzs')?.remove();
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(input|textarea|select)$/i.test(t.tagName))) return;
+    if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && e.code === 'KeyZ' && !e.repeat) { e.preventDefault(); open(); }
+  }, true);
+})();
