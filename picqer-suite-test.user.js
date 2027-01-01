@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Suite (TRL) TEST
 // @namespace    trl.picqer.suite.test
-// @version      4.46
+// @version      4.47
 // @description  TEST version: only on the test PC, turn the normal Picqer Suite off there. All TRL Picqer tools in one script: batcher, auto print + next, product colors, picker dashboard, ZAP, DAYSON, error handler and more. Teams decide who may use what. Shift+8 (*) = settings, teams, colors.
 // @match        https://*.picqer.com/*
 // @run-at       document-start
@@ -2276,7 +2276,7 @@
         const c = v.counts || {}, st = v.stats || {}, m = v.model;
         const status = v.none ? 'not started yet' : v.on ? `following ${c.tracked || 0}/${v.want} batches${v.whName ? ` · only ${escHtml(v.whName)}` : ''} · ${c.picking || 0} picking · ${c.waiting || 0} waiting · ${c.done || 0} done` : `ended · ${c.done || 0} of ${c.tracked || 0} done`;
         const ex = m ? (() => { const s0 = Math.round(st.stops || 20), i0 = Math.round(st.items || 40), t = m.a + m.b * s0 + m.c * i0; return `a normal batch here (${s0} stops, ${i0} items): <b>${ss(t * (m.typical || 1))}</b> normal · <b>${ss(t * (m.good || 1))}</b> good`; })() : '';
-        let h = `<div class="top"><div><h2>📊 Batch study</h2><div class="sub">${status}${v.started ? ` · since ${new Date(v.started).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</div></div><span class="sp"></span><button data-a="pp" title="Batches per person in a time frame (Ctrl+Alt+P)">👥 Per person</button><button data-a="re">↻</button><button data-a="x">✕</button></div>`;
+        let h = `<div class="top"><div><h2>📊 Batch study</h2><div class="sub">${status}${v.started ? ` · since ${new Date(v.started).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}</div></div><span class="sp"></span><button data-a="pp" title="Batches per person in a time frame (Ctrl+Alt+L)">👥 Per person</button><button data-a="re">↻</button><button data-a="x">✕</button></div>`;
         if (own) h += `<div class="own">${v.on ? `<button data-a="stop">Stop</button>` : `<span>Follow the next</span><input type="number" class="sw" min="5" max="200" value="${v.want || 50}"><span>batches in</span><select class="swh"><option value="">every warehouse</option>${whs.map((w) => `<option value="${escHtml(w.id)}">${escHtml(w.name)}</option>`).join('')}</select><button class="pri" data-a="start">${v.none ? 'Start' : 'Start over'}</button>${!v.none && (c.tracked || 0) < 200 ? `<button data-a="resume">Go on (+${v.want || 50})</button>` : ''}`}${!v.none ? '<span class="sp"></span><button data-a="clear">Delete study</button>' : ''}</div>`;
         if (stMsg) h += `<div class="err">${escHtml(stMsg)}</div>`;
         if (v.none) { box.innerHTML = h + `<p class="mut" style="margin-top:14px">Nothing followed yet.${own ? ' Start it above: from then on every batch that somebody gets is timed until everything is picked.' : ' Ahmad starts it.'}</p>`; return; }
@@ -2390,7 +2390,8 @@
    *  PATCH NOTES (everyone): small 📝 button in the header next to the coins. A new version pops the notes once.
    * ========================================================================= */
   const PATCH_NOTES = [
-    { v: '4.46', d: '1 Jan 2027', n: ['👥 Batches per person (shift leaders, Ctrl+Alt+P or 👥 in the batch study): pick a time frame, who did the most batches (open + completed), click a name for all their batches'] },
+    { v: '4.47', d: '1 Jan 2027', n: ['👥 Batches per person: Ctrl+Alt+L (P was taken), loads way faster (list shows at once, details 4 at a time), looks like Picqer'] },
+    { v: '4.46', d: '1 Jan 2027', n: ['👥 Batches per person (shift leaders, Ctrl+Alt+L or 👥 in the batch study): pick a time frame, who did the most batches (open + completed), click a name for all their batches'] },
     { v: '4.45', d: '31 Dec 2026', n: ['🧱 Fix animation: Line clear (default) or Slot machine, choose it in Shift+8 → Shipment error handler', '⚙️ Everyone can open Shift+8 and sees only the tools their team has'] },
     { v: '4.44', d: '31 Dec 2026', n: ['🐛 Price fixer presses the Zending maken button inside the popup (no 2nd popup anymore)'] },
     { v: '4.43', d: '31 Dec 2026', n: ['🐛 Shipment errors are now also seen inside the Zending maken popup (price fixer + handler), and the fixer presses that popup button again'] },
@@ -3249,92 +3250,105 @@
     };
   }
 
-  const PPCSS = `
-    #pq-pp{position:fixed;inset:0;z-index:2147483640;background:rgba(15,23,42,.45);display:flex;align-items:flex-start;justify-content:center;padding:4vh 16px;overflow:auto;font:13px system-ui,-apple-system,"Segoe UI",sans-serif}
-    #pq-pp .card{background:#fff;color:#0f172a;border-radius:12px;box-shadow:0 20px 50px rgba(0,0,0,.3);width:1180px;max-width:100%;padding:16px 20px}
-    #pq-pp h2{margin:0;font-size:18px} #pq-pp h3{margin:18px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#64748b}
-    #pq-pp .top{display:flex;align-items:center;gap:10px;flex-wrap:wrap} #pq-pp .sp{flex:1}
-    #pq-pp button{font:600 13px system-ui,sans-serif;padding:6px 12px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;cursor:pointer;color:inherit}
-    #pq-pp button.p{background:#2563eb;border-color:#2563eb;color:#fff}
-    #pq-pp .g{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px}
-    #pq-pp .k{background:#f1f5f9;border-radius:8px;padding:8px 10px} #pq-pp .k small{display:block;color:#64748b;font-size:11px} #pq-pp .k b{font-size:17px;font-variant-numeric:tabular-nums}
-    #pq-pp .k.good{background:#dcfce7} #pq-pp .k.good b{color:#166534}
-    #pq-pp table{width:100%;border-collapse:collapse;font-size:12px} #pq-pp th{text-align:left;color:#64748b;font-weight:600;padding:5px 6px;border-bottom:1px solid #e2e8f0;cursor:pointer;white-space:nowrap}
-    #pq-pp td{padding:4px 6px;border-bottom:1px solid #f1f5f9;font-variant-numeric:tabular-nums;white-space:nowrap} #pq-pp td.n,#pq-pp th.n{text-align:right}
-    #pq-pp .mut{color:#94a3b8} #pq-pp .ok{color:#15803d;font-weight:700} #pq-pp .bad{color:#b91c1c;font-weight:700}
-    #pq-pp .log{margin-top:10px;color:#475569} #pq-pp textarea,#pq-pp input{font:13px system-ui,sans-serif;border:1px solid #cbd5e1;border-radius:6px;padding:5px 8px}
-    #pq-pp .tip{background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;border-radius:8px;padding:9px 11px;line-height:1.55;margin-top:10px}
-    #pq-pp .scroll{max-height:420px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px}`;
-  const pad = (n) => String(n).padStart(2, '0');
-  const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-  const PP = { date: today(), from: '18:00', to: '21:00', by: 'made', rows: null, who: null, busy: false, log: '', sort: 'batches' };
-  const inFrame = (t) => { const a = Date.parse(`${PP.date}T${PP.from}`), b = Date.parse(`${PP.date}T${PP.to}`) + 59999; return isFinite(t) && t >= a && t <= (b < a ? b + 86400000 : b); };
-  async function runPeople() {
-    if (PP.busy) return;
-    PP.busy = true; PP.rows = null; PP.who = null;
-    const start = Date.parse(`${PP.date}T${PP.from}`);
-    const found = [];
-    try {
-      for (let page = 0; page < 60; page++) { // newest first: stop once a whole page is older than the frame (+1 day slack for late completes)
-        const list = await get(`/picklists/batches?offset=${page * 100}`);
-        let older = 0;
-        for (const b of list) {
-          const c = ts(b.created_at), d = ts(b.completed_at);
-          if ((PP.by === 'made' && inFrame(c)) || (PP.by === 'done' && inFrame(d))) found.push(b);
-          if (isFinite(c) && c < start - 86400000) older++;
-        }
-        PP.log = `batches zoeken · pagina ${page + 1} · ${found.length} in het tijdvak`; ppRender();
-        if (list.length < 100 || older === list.length) break;
-        await sleep(350);
-      }
-      found.splice(0, found.length, ...found.filter((b) => String(b.status) !== 'canceled' && String(b.status) !== 'cancelled'));
-      const out = [];
-      for (let i = 0; i < found.length; i++) {
-        try { out.push(analyse(found[i], await get(`/picklists/batches/${found[i].idpicklist_batch}`))); } catch (e) { console.warn('[per person]', e); }
-        PP.log = `batch ${i + 1}/${found.length} gelezen…`; ppRender();
-        await sleep(700);
-      }
-      PP.rows = out; PP.log = `${out.length} batches (open + klaar) · ${PP.date} ${PP.from}–${PP.to} · ${PP.by === 'made' ? 'gemaakt' : 'klaar'} in dit tijdvak`;
-    } catch (e) { PP.log = `Gestopt: ${e.message}`; PP.rows = PP.rows || []; }
-    PP.busy = false; ppRender();
-  }
-  function peopleHtml() {
-    const R = PP.rows || [];
-    const by = new Map();
-    for (const r of R) { const k = r.who || '(niemand)'; if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
-    const sum = (L, k) => L.reduce((a, r) => a + (+r[k] || 0), 0);
-    const med = (L) => { const d = L.map((r) => r.dur).filter((x) => x != null).sort((a, b) => a - b); return d.length ? d[Math.floor(d.length / 2)] : null; };
-    const people = [...by.entries()].map(([who, L]) => ({ who, L, batches: L.length, done: L.filter((r) => r.status === 'completed').length, picklists: sum(L, 'picklists'), units: sum(L, 'units'), stops: sum(L, 'stops'), effort: sum(L, 'effort'), med: med(L) }))
-      .sort((a, b) => (b[PP.sort] || 0) - (a[PP.sort] || 0) || b.units - a.units);
-    const form = `<div class="top" style="margin-top:10px;gap:8px">
-        <label>Dag <input type="date" data-p="date" value="${esc(PP.date)}"></label>
-        <label>Van <input type="time" data-p="from" value="${esc(PP.from)}"></label>
-        <label>Tot <input type="time" data-p="to" value="${esc(PP.to)}"></label>
-        <label>Tel batches die <select data-p="by"><option value="made"${PP.by === 'made' ? ' selected' : ''}>gemaakt zijn</option><option value="done"${PP.by === 'done' ? ' selected' : ''}>klaar zijn</option></select> in dit tijdvak</label>
-        <button class="p" data-a="prun"${PP.busy ? ' disabled' : ''}>${PP.busy ? 'Bezig…' : 'Laden'}</button></div>
-      <div class="log">${esc(PP.log || 'Kies een tijdvak en druk op Laden. Alle batches (open + klaar), niet alleen de zone.')}</div>`;
-    if (!PP.rows) return form;
-    if (PP.who != null) {
-      const P2 = people.find((p) => p.who === PP.who);
-      if (!P2) { PP.who = null; return peopleHtml(); }
-      const L = P2.L.slice().sort((a, b) => a.created - b.created);
-      return form + `<h3><button data-a="pback">‹ terug</button> ${esc(P2.who)} · ${P2.batches} batches</h3>
-        <div class="g"><div class="k"><small>Batches (klaar)</small><b>${P2.batches} (${P2.done})</b></div><div class="k"><small>Picklijsten</small><b>${nl(P2.picklists)}</b></div><div class="k"><small>Stuks</small><b>${nl(P2.units)}</b></div>
-        <div class="k"><small>Stops</small><b>${nl(P2.stops)}</b></div><div class="k"><small>Loopscore</small><b>${nl(P2.effort)}</b></div><div class="k"><small>Stuks per batch</small><b>${nl(P2.units / P2.batches, 1)}</b></div>
-        <div class="k"><small>Gemaakt → klaar (mediaan)</small><b>${mmss(P2.med)}</b></div></div>
-        <div class="scroll" style="margin-top:10px"><table><tr><th>Batch</th><th>Naam</th><th>Gemaakt</th><th>Klaar</th><th class="n">Gemaakt→klaar</th><th class="n">Picklijsten</th><th class="n">Stuks</th><th class="n">SKUs</th><th class="n">Stops</th><th class="n">Gangen</th><th class="n">Secties</th><th class="n">Loopscore</th><th>Status</th></tr>
-        ${L.map((r) => `<tr><td><a href="/picklists/batches/${esc(r.id)}" target="_blank">${esc(r.nr)}</a></td><td>${esc(r.title || '–')}</td><td>${isFinite(r.created) ? new Date(r.created).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '–'}</td><td>${isFinite(r.done) ? new Date(r.done).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '<span class="mut">open</span>'}</td><td class="n">${mmss(r.dur)}</td><td class="n">${r.picklists}</td><td class="n">${r.units}</td><td class="n">${r.skus}</td><td class="n">${r.stops}</td><td class="n">${r.aisles}</td><td class="n">${r.sections}</td><td class="n">${r.effort}</td><td class="${r.status === 'completed' ? 'ok' : 'mut'}">${esc(r.status)}</td></tr>`).join('')}</table></div>
-        <div class="tip">Gemaakt → klaar = hoe lang de batch openstond, inclusief wachten en pauzes. Geen echte picktijd.</div>`;
+
+    // looks like Picqer: its own card / btn / picqer-table / form-control classes, only the popup frame is ours
+    const PPCSS = `
+      #pq-pp{position:fixed;inset:0;z-index:100003;background:rgba(15,23,42,.35);display:flex;align-items:flex-start;justify-content:center;padding:5vh 16px;overflow:auto}
+      #pq-pp > .card{width:1100px;max-width:100%;margin:0}
+      #pq-pp .pp-form{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+      #pq-pp .pp-form label{display:flex;flex-direction:column;gap:4px;font-weight:500;margin:0}
+      #pq-pp .pp-form .form-control{width:auto;min-width:120px}
+      #pq-pp .pp-stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:4px 0 12px}
+      #pq-pp .pp-stat{border:1px solid var(--color-border,#e5e7eb);border-radius:8px;padding:8px 12px}
+      #pq-pp .pp-stat small{display:block;color:#6b7280} #pq-pp .pp-stat b{font-size:18px;font-variant-numeric:tabular-nums}
+      #pq-pp .pp-scroll{max-height:60vh;overflow:auto}
+      #pq-pp table td,#pq-pp table th{white-space:nowrap} #pq-pp .n{text-align:right;font-variant-numeric:tabular-nums}
+      #pq-pp tr[data-who]{cursor:pointer} #pq-pp tr[data-who]:hover td{background:rgba(37,99,235,.06)}
+      #pq-pp th[data-ps]{cursor:pointer}
+      #pq-pp .pp-bar{height:4px;border-radius:2px;background:#dbeafe;overflow:hidden;margin-top:8px} #pq-pp .pp-bar i{display:block;height:100%;background:#2563eb;transition:width .3s}`;
+    const pad = (n) => String(n).padStart(2, '0');
+    const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+    const PP = { date: today(), from: '18:00', to: '21:00', by: 'made', rows: null, who: null, busy: false, log: '', sort: 'batches', got: 0, total: 0 };
+    const frame = () => { const a = Date.parse(`${PP.date}T${PP.from}`); let b = Date.parse(`${PP.date}T${PP.to}`) + 59999; if (b < a) b += 86400000; return [a, b]; };
+    const personOf = (b) => { const x = b.assigned_to; return x && typeof x === 'object' ? x.full_name || x.name || x.username || '' : ''; };
+    function quickRow(b) { // straight from the list: shows at once, the details (stops, walking) come in after
+      const c = ts(b.created_at), d = ts(b.completed_at);
+      return { id: String(b.idpicklist_batch), nr: String(b.picklist_batchid || b.idpicklist_batch), title: titleOf(b), status: b.status, created: c, done: d,
+        dur: isFinite(c) && isFinite(d) && d > c ? (d - c) / 1000 : null, picklists: +b.total_picklists || 0, units: +b.total_products || 0,
+        skus: null, stops: null, aisles: null, sections: null, effort: null, who: personOf(b), quick: true };
     }
-    const sth = (k, t) => `<th class="n" data-ps="${k}" style="cursor:pointer">${t}${PP.sort === k ? ' ▼' : ''}</th>`;
-    return form + `<h3>${people.length} personen · klik op een naam</h3><div class="scroll"><table><tr><th class="n">#</th><th>Wie</th>${sth('batches', 'Batches')}${sth('done', 'Klaar')}${sth('picklists', 'Picklijsten')}${sth('units', 'Stuks')}${sth('stops', 'Stops')}${sth('effort', 'Loopscore')}<th class="n">Gemaakt→klaar (med.)</th></tr>
-      ${people.map((p, i) => `<tr data-who="${esc(p.who)}" style="cursor:pointer"><td class="n">${i + 1}</td><td><b>${esc(p.who)}</b></td><td class="n"><b>${p.batches}</b></td><td class="n">${p.done}</td><td class="n">${nl(p.picklists)}</td><td class="n">${nl(p.units)}</td><td class="n">${nl(p.stops)}</td><td class="n">${nl(p.effort)}</td><td class="n">${mmss(p.med)}</td></tr>`).join('') || '<tr><td colspan="9" class="mut">geen batches in dit tijdvak</td></tr>'}</table></div>`;
-  }
-
-
+    async function runPeople() {
+      if (PP.busy) return;
+      PP.busy = true; PP.rows = []; PP.who = null; PP.got = 0; PP.total = 0;
+      const [A, B] = frame();
+      const found = [];
+      try {
+        // 1) the list, newest first · "made": stop at the first page that starts before the frame · "done": 1 day slack
+        for (let page = 0; page < 60; page++) {
+          const list = await get(`/picklists/batches?offset=${page * 100}`);
+          for (const b of list) {
+            if (/cancel/i.test(String(b.status))) continue;
+            const t = PP.by === 'made' ? ts(b.created_at) : ts(b.completed_at);
+            if (isFinite(t) && t >= A && t <= B) found.push(b);
+          }
+          const last = ts((list[list.length - 1] || {}).created_at);
+          PP.rows = found.map(quickRow); PP.log = `batches zoeken · ${found.length} gevonden`; ppRender();
+          if (list.length < 100 || (isFinite(last) && last < (PP.by === 'made' ? A : A - 86400000))) break;
+        }
+        // 2) the details, 4 at a time (Picqer allows that; a 429 waits and tries again)
+        PP.total = found.length;
+        let next = 0;
+        const worker = async () => {
+          while (next < found.length) {
+            const k = next++, b = found[k];
+            try { const d = await get(`/picklists/batches/${b.idpicklist_batch}`); const r = analyse(b, d); r.who = personOf(d) || personOf(b); PP.rows[k] = r; } catch (e) { console.warn('[per person]', e); }
+            PP.got++; PP.log = `details ${PP.got}/${PP.total}…`;
+            if (PP.got % 3 === 0 || PP.got === PP.total) ppRender();
+          }
+        };
+        await Promise.all([worker(), worker(), worker(), worker()]);
+        PP.log = `${PP.rows.length} batches (open + klaar) · ${PP.date} ${PP.from}–${PP.to} · ${PP.by === 'made' ? 'gemaakt' : 'klaar'} in dit tijdvak`;
+      } catch (e) { PP.log = `Gestopt: ${e.message}`; }
+      PP.busy = false; ppRender();
+    }
+    const fmt = (x, d = 0) => (x == null ? '<span class="text-muted">…</span>' : nl(x, d));
+    function peopleHtml() {
+      const R = (PP.rows || []).filter(Boolean);
+      const by = new Map();
+      for (const r of R) { const k = r.who || '(niemand)'; if (!by.has(k)) by.set(k, []); by.get(k).push(r); }
+      const sum = (L, k) => (L.some((r) => r[k] == null) ? null : L.reduce((a, r) => a + (+r[k] || 0), 0));
+      const med = (L) => { const d = L.map((r) => r.dur).filter((x) => x != null).sort((a, b) => a - b); return d.length ? d[Math.floor(d.length / 2)] : null; };
+      const people = [...by.entries()].map(([who, L]) => ({ who, L, batches: L.length, done: L.filter((r) => r.status === 'completed').length, picklists: sum(L, 'picklists'), units: sum(L, 'units'), stops: sum(L, 'stops'), effort: sum(L, 'effort'), med: med(L) }))
+        .sort((a, b) => (b[PP.sort] || 0) - (a[PP.sort] || 0) || (b.units || 0) - (a.units || 0));
+      const form = `<div class="pp-form">
+          <label>Dag<input class="form-control" type="date" data-p="date" value="${esc(PP.date)}"></label>
+          <label>Van<input class="form-control" type="time" data-p="from" value="${esc(PP.from)}"></label>
+          <label>Tot<input class="form-control" type="time" data-p="to" value="${esc(PP.to)}"></label>
+          <label>Tel batches die<select class="form-control" data-p="by"><option value="made"${PP.by === 'made' ? ' selected' : ''}>gemaakt zijn</option><option value="done"${PP.by === 'done' ? ' selected' : ''}>klaar zijn</option></select></label>
+          <button type="button" class="btn btn-primary" data-a="prun"${PP.busy ? ' disabled' : ''}>${PP.busy ? 'Bezig…' : 'Laden'}</button></div>
+        <p class="text-muted" style="margin:8px 0 0">${esc(PP.log || 'Kies een tijdvak en druk op Laden. Alle batches, open en klaar.')}</p>
+        ${PP.busy && PP.total ? `<div class="pp-bar"><i style="width:${Math.round((PP.got / PP.total) * 100)}%"></i></div>` : ''}`;
+      if (!PP.rows) return `<div class="card-section">${form}</div>`;
+      if (PP.who != null) {
+        const P2 = people.find((p) => p.who === PP.who);
+        if (!P2) { PP.who = null; return peopleHtml(); }
+        const L = P2.L.slice().sort((a, b) => a.created - b.created);
+        const hm = (t) => (isFinite(t) ? new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' }) : '');
+        return `<div class="card-section">${form}</div><div class="card-section">
+          <p><button type="button" class="btn btn-default btn-sm" data-a="pback">‹ Terug</button> <b style="margin-left:8px;font-size:16px">${esc(P2.who)}</b></p>
+          <div class="pp-stats"><div class="pp-stat"><small>Batches (klaar)</small><b>${P2.batches} (${P2.done})</b></div><div class="pp-stat"><small>Picklijsten</small><b>${fmt(P2.picklists)}</b></div><div class="pp-stat"><small>Stuks</small><b>${fmt(P2.units)}</b></div>
+          <div class="pp-stat"><small>Stops</small><b>${fmt(P2.stops)}</b></div><div class="pp-stat"><small>Loopscore</small><b>${fmt(P2.effort)}</b></div><div class="pp-stat"><small>Gemaakt → klaar (mediaan)</small><b>${mmss(P2.med)}</b></div></div>
+          <div class="pp-scroll"><table class="picqer-table"><thead><tr><th>Batch</th><th>Naam</th><th>Gemaakt</th><th>Klaar</th><th class="n">Gemaakt→klaar</th><th class="n">Picklijsten</th><th class="n">Stuks</th><th class="n">SKUs</th><th class="n">Stops</th><th class="n">Gangen</th><th class="n">Secties</th><th class="n">Loopscore</th><th>Status</th></tr></thead><tbody>
+          ${L.map((r) => `<tr><td><a href="/picklists/batches/${esc(r.id)}" target="_blank">${esc(r.nr)}</a></td><td>${esc(r.title || '–')}</td><td>${hm(r.created)}</td><td>${hm(r.done) || '<span class="text-muted">open</span>'}</td><td class="n">${mmss(r.dur)}</td><td class="n">${fmt(r.picklists)}</td><td class="n">${fmt(r.units)}</td><td class="n">${fmt(r.skus)}</td><td class="n">${fmt(r.stops)}</td><td class="n">${fmt(r.aisles)}</td><td class="n">${fmt(r.sections)}</td><td class="n">${fmt(r.effort)}</td><td>${r.status === 'completed' ? '<span class="label label-success">klaar</span>' : '<span class="label label-default">open</span>'}</td></tr>`).join('')}</tbody></table></div>
+          <p class="text-muted" style="margin-top:8px">Gemaakt → klaar = hoe lang de batch openstond, inclusief wachten en pauzes, geen echte picktijd.</p></div>`;
+      }
+      const sth = (k, t) => `<th class="n" data-ps="${k}">${t}${PP.sort === k ? ' ▼' : ''}</th>`;
+      return `<div class="card-section">${form}</div><div class="card-section"><div class="pp-scroll"><table class="picqer-table"><thead><tr><th class="n">#</th><th>Medewerker</th>${sth('batches', 'Batches')}${sth('done', 'Klaar')}${sth('picklists', 'Picklijsten')}${sth('units', 'Stuks')}${sth('stops', 'Stops')}${sth('effort', 'Loopscore')}<th class="n">Gemaakt→klaar</th></tr></thead><tbody>
+        ${people.map((p, i) => `<tr data-who="${esc(p.who)}"><td class="n">${i + 1}</td><td><a href="#" onclick="return false">${esc(p.who)}</a></td><td class="n"><b>${p.batches}</b></td><td class="n">${p.done}</td><td class="n">${fmt(p.picklists)}</td><td class="n">${fmt(p.units)}</td><td class="n">${fmt(p.stops)}</td><td class="n">${fmt(p.effort)}</td><td class="n">${mmss(p.med)}</td></tr>`).join('') || `<tr><td colspan="9" class="text-muted">${PP.busy ? 'laden…' : 'geen batches in dit tijdvak'}</td></tr>`}</tbody></table></div></div>`;
+    }
     function ppOpen() {
       if (document.getElementById('pq-pp')) return;
-      if (!document.getElementById('pq-pp-css')) { const s = document.createElement('style'); s.id = 'pq-pp-css'; s.textContent = PPCSS; document.head.appendChild(s); }
+      if (!document.getElementById('pq-pp-css')) { const s2 = document.createElement('style'); s2.id = 'pq-pp-css'; s2.textContent = PPCSS; document.head.appendChild(s2); }
       const ov = document.createElement('div'); ov.id = 'pq-pp';
       ov.innerHTML = '<div class="card"></div>';
       ov.addEventListener('click', (e) => { if (e.target === ov) ov.remove(); });
@@ -3342,21 +3356,21 @@
       ppRender();
     }
     function ppRender() {
-      const el = document.querySelector('#pq-pp .card'); if (!el) return;
-      el.innerHTML = `<div class="top"><h2>👥 Batches per person</h2><span class="mut">open + klaar · alleen lezen</span><span class="sp"></span><button data-a="x">✕</button></div>${peopleHtml()}`;
+      const el = document.querySelector('#pq-pp > .card'); if (!el) return;
+      el.innerHTML = `<div class="card-header"><h2 class="card-heading">Batches per medewerker</h2><div class="card-heading-controls"><button type="button" class="btn btn-default btn-sm" data-a="x">Sluiten</button></div></div>${peopleHtml()}`;
     }
     document.addEventListener('click', (e) => {
       const root = e.target.closest('#pq-pp'); if (!root) return;
       const a = e.target.closest('[data-a]')?.dataset.a;
       const ps = e.target.closest('[data-ps]')?.dataset.ps; if (ps) { PP.sort = ps; ppRender(); return; }
-      const wh = e.target.closest('[data-who]'); if (wh) { PP.who = wh.dataset.who; ppRender(); return; }
+      const wh = e.target.closest('[data-who]'); if (wh) { e.preventDefault(); PP.who = wh.dataset.who; ppRender(); return; }
       if (a === 'x') root.remove();
       if (a === 'pback') { PP.who = null; ppRender(); }
       if (a === 'prun') { root.querySelectorAll('[data-p]').forEach((x) => { PP[x.dataset.p] = x.value; }); runPeople(); }
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && document.getElementById('pq-pp')) { document.getElementById('pq-pp').remove(); return; }
-      if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyP') { e.preventDefault(); ppOpen(); }
+      if (e.ctrlKey && e.altKey && !e.shiftKey && e.code === 'KeyL') { e.preventDefault(); ppOpen(); }
     });
     window.__pqPPOpen = ppOpen;
   }
