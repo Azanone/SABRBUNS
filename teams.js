@@ -41,7 +41,10 @@ window.PQ_TEAMS = {
         37110, // Tobias Vaartmans
         42037, // Dardan Ujkani
         37420, // Essay Zeru
-        41367 // Boran Cimen
+        41367, // Boran Cimen
+        38832, // Mohamad Towim
+        41188, // Ömer Sanli
+        29356 // Nasir Yasin
       ]
     },
     {
