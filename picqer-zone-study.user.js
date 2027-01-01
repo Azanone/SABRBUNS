@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Picqer Zone Study (TRL)
 // @namespace    trl.picqer.zonestudy
-// @version      1.0
+// @version      1.1
 // @description  Shift+Z on Picqer: reads the last ~70 batches named "Zone 2 > NL/BUI > M" / "Zone 2 > België > M" (read only) and shows how much shorter they could be: stops, aisles, picklists per batch, and a re-batch of the same picklists with fewer stops. CSV export.
 // @match        https://*.picqer.com/*
 // @run-at       document-idle
@@ -37,10 +37,27 @@
     throw new Error(`${path} → 429 (too many calls)`);
   }
   const titleOf = (b) => b.title || b.display_title || b.name || b.description || '';
-  const aisleOf = (loc) => { const p = String(loc).split('.'); return p.length >= 2 ? `${p[0]}.${p[1]}` : String(loc); };
-  const locKey = (loc) => String(loc || '').trim() || '(geen locatie)';
-  const cmpLoc = (a, b) => a.localeCompare(b, 'nl', { numeric: true });
-
+  // location = SECTION.AISLE.STOP(.height.slot) e.g. 2A.04.06.4.C → section 2A, aisle 04, stop 06 (height doesn't matter)
+  // 2.RELING.4 → section 2RELING, stop 4 · different heights at the same spot = 1 stop · a section switch walks like ~3 stops
+  const SECTION_COST = 3;
+  function parseLoc(loc) {
+    const p = String(loc || '').trim().split('.').filter(Boolean);
+    if (!p.length) return { sec: '?', aisle: '', stop: '?' };
+    if (p.length >= 2 && !/^\d+$/.test(p[1])) return { sec: p[0] + p[1], aisle: '', stop: p[2] || '0' }; // 2.RELING.1
+    return { sec: p[0], aisle: p[1] || '', stop: p[2] || p[1] || '0' };
+  }
+  const locKey = (loc) => { const x = parseLoc(loc); return `${x.sec}|${x.aisle}|${x.stop}`; }; // one stop
+  const aisleOf = (k) => k.split('|').slice(0, 2).join('|');
+  const secOf = (k) => k.split('|')[0];
+  const cmpKey = (a, b) => { const A = a.split('|'), B = b.split('|'); for (let i = 0; i < 3; i++) { const c = A[i].localeCompare(B[i], 'nl', { numeric: true }); if (c) return c; } return 0; };
+  // walking effort of a set of stops, in route order: every stop 1, every aisle change +1, every section change +3
+  function effort(keys) {
+    const k = [...keys].sort(cmpKey);
+    let e = k.length;
+    for (let i = 1; i < k.length; i++) { if (secOf(k[i]) !== secOf(k[i - 1])) e += SECTION_COST; else if (aisleOf(k[i]) !== aisleOf(k[i - 1])) e += 1; }
+    return e;
+  }
+  
   // ---------- 1. find the batches ----------
   async function findBatches(c, log) {
     const names = c.names.split('\n').map(norm).filter(Boolean);
@@ -76,7 +93,7 @@
         locs.set(L, (locs.get(L) || 0) + a);
       }
     }
-    const sorted = [...locs.keys()].sort(cmpLoc);
+    const sorted = [...locs.keys()].sort(cmpKey);
     let switches = 0; for (let i = 1; i < sorted.length; i++) if (aisleOf(sorted[i]) !== aisleOf(sorted[i - 1])) switches++;
     const units = [...locs.values()].reduce((a, x) => a + x, 0);
     const created = ts(d.created_at || b.created_at), done = ts(d.completed_at || b.completed_at);
@@ -85,6 +102,7 @@
       zone: /belgi/i.test(titleOf(d) || titleOf(b)) ? 'BE' : 'NL', status: d.status || b.status,
       created, done, dur: isFinite(created) && isFinite(done) && done > created ? (done - created) / 1000 : null,
       picklists: pl.size, units, skus: (d.products || []).length, stops: locs.size, aisles: new Set(sorted.map(aisleOf)).size, switches,
+      sections: new Set(sorted.map(secOf)).size, effort: effort(sorted),
       singles: [...pl.values()].filter((p) => p.locs.size === 1).length,
       who: d.assigned_to && typeof d.assigned_to === 'object' ? d.assigned_to.full_name || d.assigned_to.name || '' : '',
       pl, // for the re-batch
@@ -99,17 +117,20 @@
       // seed: the picklist with the most locations (hardest to place later)
       let seed = null; for (const p of left.values()) if (!seed || p.locs.size > seed.locs.size) seed = p;
       const cur = new Set(seed.locs), members = [seed]; left.delete(seed.id);
+      let curE = effort(cur);
       while (members.length < size && left.size) {
-        let best = null, bestNew = Infinity, bestOv = -1;
-        for (const p of left.values()) {
-          let nw = 0, ov = 0; for (const l of p.locs) { if (cur.has(l)) ov++; else nw++; }
-          if (nw < bestNew || (nw === bestNew && ov > bestOv)) { best = p; bestNew = nw; bestOv = ov; }
+        let best = null, bestNew = Infinity, bestOv = -1, bestE = 0;
+        for (const p of left.values()) { // the picklist that adds the least walking (stops + aisle/section changes)
+          let ov = 0; const add = []; for (const l of p.locs) { if (cur.has(l)) ov++; else add.push(l); }
+          const e = add.length ? effort([...cur, ...add]) : curE, nw = e - curE;
+          if (nw < bestNew || (nw === bestNew && ov > bestOv)) { best = p; bestNew = nw; bestOv = ov; bestE = e; }
         }
+        curE = bestE;
         for (const l of best.locs) cur.add(l);
         members.push(best); left.delete(best.id);
       }
       const aisles = new Set([...cur].map(aisleOf));
-      batches.push({ n: members.length, stops: cur.size, aisles: aisles.size });
+      batches.push({ n: members.length, stops: cur.size, aisles: aisles.size, sections: new Set([...cur].map(secOf)).size, effort: effort(cur) });
     }
     return batches;
   }
@@ -131,7 +152,8 @@
       const nb = rebatch(all, size);
       const before = g.reduce((a, r) => a + r.stops, 0), after = nb.reduce((a, x) => a + x.stops, 0);
       const aB = g.reduce((a, r) => a + r.aisles, 0), aA = nb.reduce((a, x) => a + x.aisles, 0);
-      return { zone: g[0].zone, from: g[0].created, to: g[g.length - 1].created, batches: g.length, newBatches: nb.length, picklists: all.length, size, before, after, aB, aA, nrs: g.map((r) => r.nr) };
+      const eB = g.reduce((a, r) => a + r.effort, 0), eA = nb.reduce((a, x) => a + x.effort, 0);
+      return { eB, eA, zone: g[0].zone, from: g[0].created, to: g[g.length - 1].created, batches: g.length, newBatches: nb.length, picklists: all.length, size, before, after, aB, aA, nrs: g.map((r) => r.nr) };
     });
   }
 
@@ -172,7 +194,8 @@
     const avg = (k) => (n ? sum(k) / n : null);
     const before = P.reduce((a, p) => a + p.before, 0), after = P.reduce((a, p) => a + p.after, 0);
     const aB = P.reduce((a, p) => a + p.aB, 0), aA = P.reduce((a, p) => a + p.aA, 0);
-    const saved = before ? (1 - after / before) * 100 : null;
+    const eB = P.reduce((a, p) => a + p.eB, 0), eA = P.reduce((a, p) => a + p.eA, 0);
+    const saved = eB ? (1 - eA / eB) * 100 : null; // verdict on walking effort (stops + aisle/section changes)
     const sorted = rows.slice().sort((a, b) => ((a[sortK] ?? -1) > (b[sortK] ?? -1) ? 1 : (a[sortK] ?? -1) < (b[sortK] ?? -1) ? -1 : 0) * sortD);
     const th = (k, t, num) => `<th data-s="${k}" class="${num ? 'n' : ''}">${t}${sortK === k ? (sortD > 0 ? ' ▲' : ' ▼') : ''}</th>`;
     el.innerHTML = `
@@ -190,25 +213,28 @@
         <div class="k"><small>Stuks</small><b>${nl(avg('units'), 1)}</b></div>
         <div class="k"><small>Stops (locaties)</small><b>${nl(avg('stops'), 1)}</b></div>
         <div class="k"><small>Gangpaden</small><b>${nl(avg('aisles'), 1)}</b></div>
+        <div class="k"><small>Secties (2A, 2B, reling…)</small><b>${nl(avg('sections'), 1)}</b></div>
+        <div class="k"><small>Loopscore</small><b>${nl(avg('effort'), 1)}</b></div>
         <div class="k"><small>Stops per picklijst</small><b>${nl(sum('stops') / Math.max(1, sum('picklists')), 2)}</b></div>
         <div class="k"><small>Stuks per stop</small><b>${nl(sum('units') / Math.max(1, sum('stops')), 2)}</b></div>
         <div class="k"><small>Singles (1 locatie)</small><b>${nl((sum('singles') / Math.max(1, sum('picklists'))) * 100, 0)}%</b></div>
         <div class="k"><small>Gemaakt → klaar (mediaan)</small><b>${mmss((() => { const d = rows.map((r) => r.dur).filter((x) => x != null).sort((a, b) => a - b); return d.length ? d[Math.floor(d.length / 2)] : null; })())}</b></div>
       </div>
       <h3>Kan het korter? Zelfde picklijsten, zelfde batchgrootte, opnieuw verdeeld</h3><div class="g">
-        <div class="k"><small>Stops nu</small><b>${nl(before)}</b></div>
-        <div class="k good"><small>Stops na herverdelen</small><b>${nl(after)}</b></div>
-        <div class="k good"><small>Minder stops</small><b>${nl(saved, 0)}%</b></div>
+        <div class="k"><small>Loopscore nu</small><b>${nl(eB)}</b></div>
+        <div class="k good"><small>Loopscore na herverdelen</small><b>${nl(eA)}</b></div>
+        <div class="k good"><small>Minder lopen</small><b>${nl(saved, 0)}%</b></div>
+        <div class="k"><small>Stops nu → daarna</small><b>${nl(before)} → ${nl(after)}</b></div>
         <div class="k"><small>Gangpaden nu → daarna</small><b>${nl(aB)} → ${nl(aA)}</b></div>
       </div>
-      <div class="tip">Batches van dezelfde zone die binnen ${c.gapMin} min na elkaar gemaakt zijn, tellen als één pool: die picklijsten hadden samen verdeeld kunnen worden.
-      Per pool worden ze opnieuw in batches van dezelfde grootte gezet, elke keer de picklijst erbij die de minste nieuwe locaties toevoegt.
-      ${saved != null ? (saved >= 10 ? `<b>${nl(saved, 0)}% minder stops = het loont om deze zone slimmer te batchen</b> (bv. via Optimized batches in plaats van op volgorde).` : `Maar ${nl(saved, 0)}% winst: deze batches zijn al redelijk goed verdeeld.`) : ''}
+      <div class="tip"><b>Loopscore</b> = elke stop 1, elke gangwissel +1, elke sectiewissel (2A → 2B, reling…) +3. Een stop = sectie + gang + plek (2A.04.06), de hoogte (4.C) telt niet.<br>Batches van dezelfde zone die binnen ${c.gapMin} min na elkaar gemaakt zijn, tellen als één pool: die picklijsten hadden samen verdeeld kunnen worden.
+      Per pool worden ze opnieuw in batches van dezelfde grootte gezet, elke keer de picklijst erbij die het minste extra lopen toevoegt.
+      ${saved != null ? (saved >= 10 ? `<b>${nl(saved, 0)}% minder lopen = het loont om deze zone slimmer te batchen</b> (bv. via Optimized batches in plaats van op volgorde).` : `Maar ${nl(saved, 0)}% minder lopen: deze batches zijn al redelijk goed verdeeld.`) : ''}
       BE en NL worden niet gemengd (ander vervoer).</div>
-      <h3>Per pool (${P.length})</h3><div class="scroll"><table><tr><th>Zone</th><th>Van</th><th>Tot</th><th class="n">Batches</th><th class="n">Picklijsten</th><th class="n">Grootte</th><th class="n">Stops nu</th><th class="n">Daarna</th><th class="n">Winst</th><th>Batches</th></tr>
-        ${P.map((p) => `<tr><td>${p.zone}</td><td>${new Date(p.from).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td><td>${new Date(p.to).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}</td><td class="n">${p.batches}</td><td class="n">${p.picklists}</td><td class="n">${p.size}</td><td class="n">${p.before}</td><td class="n">${p.after}</td><td class="n ${p.before && 1 - p.after / p.before >= 0.1 ? 'ok' : ''}">${p.before ? nl((1 - p.after / p.before) * 100, 0) + '%' : '–'}</td><td class="mut">${esc(p.nrs.join(', '))}</td></tr>`).join('')}</table></div>
-      <h3>Per batch (${n}) · klik op een kop om te sorteren</h3><div class="scroll"><table><tr>${th('nr', 'Batch')}${th('zone', 'Zone')}${th('created', 'Gemaakt')}${th('who', 'Wie')}${th('picklists', 'Picklijsten', 1)}${th('units', 'Stuks', 1)}${th('skus', 'SKUs', 1)}${th('stops', 'Stops', 1)}${th('aisles', 'Gangen', 1)}${th('switches', 'Wissels', 1)}${th('dur', 'Gemaakt→klaar', 1)}${th('status', 'Status')}</tr>
-        ${sorted.map((r) => `<tr><td><a href="/picklists/batches/${esc(r.id)}" target="_blank">${esc(r.nr)}</a></td><td>${r.zone}</td><td>${isFinite(r.created) ? new Date(r.created).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–'}</td><td>${esc(r.who || '')}</td><td class="n">${r.picklists}</td><td class="n">${r.units}</td><td class="n">${r.skus}</td><td class="n">${r.stops}</td><td class="n">${r.aisles}</td><td class="n">${r.switches}</td><td class="n">${mmss(r.dur)}</td><td class="mut">${esc(r.status || '')}</td></tr>`).join('')}</table></div>` : ''}`;
+      <h3>Per pool (${P.length})</h3><div class="scroll"><table><tr><th>Zone</th><th>Van</th><th>Tot</th><th class="n">Batches</th><th class="n">Picklijsten</th><th class="n">Grootte</th><th class="n">Loopscore nu</th><th class="n">Daarna</th><th class="n">Winst</th><th>Batches</th></tr>
+        ${P.map((p) => `<tr><td>${p.zone}</td><td>${new Date(p.from).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</td><td>${new Date(p.to).toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' })}</td><td class="n">${p.batches}</td><td class="n">${p.picklists}</td><td class="n">${p.size}</td><td class="n">${p.eB}</td><td class="n">${p.eA}</td><td class="n ${p.eB && 1 - p.eA / p.eB >= 0.1 ? 'ok' : ''}">${p.eB ? nl((1 - p.eA / p.eB) * 100, 0) + '%' : '–'}</td><td class="mut">${esc(p.nrs.join(', '))}</td></tr>`).join('')}</table></div>
+      <h3>Per batch (${n}) · klik op een kop om te sorteren</h3><div class="scroll"><table><tr>${th('nr', 'Batch')}${th('zone', 'Zone')}${th('created', 'Gemaakt')}${th('who', 'Wie')}${th('picklists', 'Picklijsten', 1)}${th('units', 'Stuks', 1)}${th('skus', 'SKUs', 1)}${th('stops', 'Stops', 1)}${th('aisles', 'Gangen', 1)}${th('sections', 'Secties', 1)}${th('effort', 'Loopscore', 1)}${th('dur', 'Gemaakt→klaar', 1)}${th('status', 'Status')}</tr>
+        ${sorted.map((r) => `<tr><td><a href="/picklists/batches/${esc(r.id)}" target="_blank">${esc(r.nr)}</a></td><td>${r.zone}</td><td>${isFinite(r.created) ? new Date(r.created).toLocaleString('nl-NL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '–'}</td><td>${esc(r.who || '')}</td><td class="n">${r.picklists}</td><td class="n">${r.units}</td><td class="n">${r.skus}</td><td class="n">${r.stops}</td><td class="n">${r.aisles}</td><td class="n">${r.sections}</td><td class="n">${r.effort}</td><td class="n">${mmss(r.dur)}</td><td class="mut">${esc(r.status || '')}</td></tr>`).join('')}</table></div>` : ''}`;
   }
 
   async function run() {
@@ -236,9 +262,9 @@
   }
 
   function csv() {
-    const head = ['batch', 'zone', 'gemaakt', 'wie', 'picklijsten', 'stuks', 'skus', 'stops', 'gangpaden', 'wissels', 'gemaakt_tot_klaar_sec', 'status'];
+    const head = ['batch', 'zone', 'gemaakt', 'wie', 'picklijsten', 'stuks', 'skus', 'stops', 'gangpaden', 'secties', 'loopscore', 'gemaakt_tot_klaar_sec', 'status'];
     const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [head.join(';'), ...rows.map((r) => [r.nr, r.zone, isFinite(r.created) ? new Date(r.created).toISOString() : '', r.who, r.picklists, r.units, r.skus, r.stops, r.aisles, r.switches, r.dur == null ? '' : Math.round(r.dur), r.status].map(q).join(';'))];
+    const lines = [head.join(';'), ...rows.map((r) => [r.nr, r.zone, isFinite(r.created) ? new Date(r.created).toISOString() : '', r.who, r.picklists, r.units, r.skus, r.stops, r.aisles, r.sections, r.effort, r.dur == null ? '' : Math.round(r.dur), r.status].map(q).join(';'))];
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' }));
     a.download = `zone-study-${new Date().toISOString().slice(0, 10)}.csv`;
