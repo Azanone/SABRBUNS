@@ -45,7 +45,7 @@ window.PQ_TEAMS = {
         38832, // Mohamad Towim
         41188, // Ömer Sanli
         29356, // Nasir Yasin
-        43036
+        43036, // Haitam Nasser
       ]
     },
     {
