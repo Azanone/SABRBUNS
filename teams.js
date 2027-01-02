@@ -46,6 +46,7 @@ window.PQ_TEAMS = {
         41188, // Ömer Sanli
         29356, // Nasir Yasin
         43036, // Haitam Nasser
+        34941 // Mahmoud Mardaghani
       ]
     },
     {
